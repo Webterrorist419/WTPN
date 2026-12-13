@@ -187,6 +187,9 @@ pub async fn handle(
     if matches!(action, "admin_ticket" | "admin_reply" | "admin_answer") {
         return support::admin(app, chat, &args, message, &previous).await;
     }
+    if action == "admin_sync" {
+        return panel_sync::handle(app, chat, &args, &previous).await;
+    }
     if action == "admin_reset" {
         return customize::handle(app, chat, &args, message, &previous).await;
     }
@@ -394,6 +397,7 @@ pub async fn handle(
                 title=format!("<b>{}</b> · {}:{}\n3x-ui {} · {}",html(&name(&r)),html(s(&r["host"])),r["port"],html(s(&r["panel_version"])),html(s(&r["selected_inbound_ids"])));
                 title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
                 buttons.push(line("Проверить подключение и версию",&format!("admin_cfg:check:{id}")));
+                buttons.push(line("🔄 Синхронизация и ноды",&format!("admin_sync:menu:{id}")));
                 buttons.push(vec![btn("Название",&format!("admin_field:srvname:{id}")),btn("Лимит",&format!("admin_field:capacity:{id}"))]);
                 buttons.push(line("⚙️ Подключение к панели",&format!("admin_field:connection:{id}")));
                 buttons.push(line("☑️ Inbound",&format!("admin_inbounds:{id}")));

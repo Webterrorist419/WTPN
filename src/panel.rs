@@ -235,7 +235,11 @@ impl Panel {
         hwid: bool,
     ) -> Result<Value> {
         let targets = targets(&self.server, &self.inbounds().await?)?;
-        require(!targets.is_empty(), "server_unavailable")?;
+        require(
+            !targets.is_empty()
+                && (!hwid || api::version(s(&self.server["panel_version"])) >= [3, 7, 0]),
+            "server_unavailable",
+        )?;
         let expiry = if let Some(ms) = k["first_use_duration_ms"].as_i64() {
             require(
                 api::version(s(&self.server["panel_version"])) >= [3, 5, 0],
@@ -340,11 +344,9 @@ impl Panel {
         let valid = expiry <= 0 || expiry > now() * 1000;
         let enabled =
             key["is_banned"] != 1 && valid && (limit == 0 || limit > n(&key["traffic_used"]));
-        if let Some(hwid) = key["hwid"].as_bool() {
-            require(
-                !hwid || api::version(s(&self.server["panel_version"])) >= [3, 7, 0],
-                ERR,
-            )?;
+        if let Some(hwid) = key["hwid"].as_bool()
+            && (!hwid || api::version(s(&self.server["panel_version"])) >= [3, 7, 0])
+        {
             let limit = key["max_ips_override"]
                 .as_i64()
                 .unwrap_or(n(&key["max_ips"]));

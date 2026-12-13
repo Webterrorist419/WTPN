@@ -27,6 +27,7 @@ mod modules;
 mod notices;
 mod pages;
 mod panel;
+mod panel_sync;
 mod payment;
 mod policy;
 mod profile;

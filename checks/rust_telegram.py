@@ -372,6 +372,29 @@ def run(executable, fixture):
                 confirm(249,typed(248,"5"))
                 assert panel_key()["subId"]==sub and panel_key()["enable"]
                 print("Admin plan, devices, extension, panel retirement and reactivation with unchanged URL passed")
+                assert "admin_sync:pull:1" in screen(300,1,"admin_sync:menu:1")[1]
+                def change_db(delta):
+                    with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                        db.execute("UPDATE vpn_keys SET expires_at=datetime(expires_at,?) WHERE id=1",(delta,))
+                def preview(i,op):
+                    txt,buttons=screen(i,1,f"admin_sync:{op}:1")
+                    assert email in txt,txt
+                    return next(key for key in buttons if key.startswith("admin_sync:apply:1:"))
+                before=panel_key()["expiryTime"]
+                change_db("+1 day")
+                stale=preview(301,"push")
+                assert panel_key()["expiryTime"]==before
+                change_db("+1 day")
+                screen(302,1,stale)
+                assert panel_key()["expiryTime"]==before
+                applied=screen(304,1,preview(303,"push"))[0]
+                assert panel_key()["expiryTime"]==before+172800000,applied
+                change_db("-1 day")
+                applied=screen(306,1,preview(305,"pull"))[0]
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    assert db.execute("SELECT unixepoch(expires_at)*1000 FROM vpn_keys WHERE id=1").fetchone()==(before+172800000,),applied
+                assert "admin_sync:apply" not in str(screen(307,1,"admin_sync:missing:1")[1])
+                print("Panel preview, stale data rejection and both directions of manual sync passed")
             prompt = screen(153,1,f"admin_remove:{target}")[1]
             assert any(x.startswith("admin_remove_ok:") for x in prompt)
             screen(154,1,f"admin_user:{target}")

@@ -112,8 +112,8 @@ fn apply_page(c: &mut Connection, sid: i64, checked: i64, items: &[Value]) -> Re
             .collect::<Vec<_>>()
     )
     .to_string();
-    let keys=rows(&tx,"SELECT k.id,k.user_id,k.server_id,k.panel_email,k.sub_id,k.traffic_used,k.traffic_limit,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried FROM vpn_keys k
-        JOIN users u ON u.id=k.user_id WHERE k.server_id=? AND u.deletion_pending=0 AND k.panel_email IN (SELECT value FROM json_each(?))
+    let keys=rows(&tx,"SELECT k.id,k.user_id,k.server_id,k.panel_email,k.sub_id,k.traffic_used,k.traffic_limit,coalesce(k.max_ips_override,json_extract(e.tariff_json,'$.max_ips'),t.max_ips) AS devices,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried FROM vpn_keys k
+        JOIN users u ON u.id=k.user_id LEFT JOIN tariffs t ON t.id=k.tariff_id LEFT JOIN key_entitlements e ON e.key_id=k.id WHERE k.server_id=? AND u.deletion_pending=0 AND k.panel_email IN (SELECT value FROM json_each(?))
         AND NOT EXISTS(SELECT 1 FROM panel_identity_renames r WHERE r.key_id=k.id AND r.state!='done')
         AND NOT EXISTS(SELECT 1 FROM account_operations a WHERE a.user_id=k.user_id AND a.kind LIKE 'key.%' AND a.result_json IS NULL AND json_extract(a.request_json,'$.inputs.key_id')=k.id)",params![sid,emails])?;
     let mut seen = std::collections::BTreeMap::new();
@@ -122,9 +122,31 @@ fn apply_page(c: &mut Connection, sid: i64, checked: i64, items: &[Value]) -> Re
             require(seen.insert(email, item).is_none(), "panel_identity_changed")?;
         }
     }
+    let hwid = setting(&tx, "device_limit_mode")? == "hwid";
+    let supported = api::version(s(&one(
+        &tx,
+        "SELECT panel_version FROM servers WHERE id=?",
+        [sid],
+    )?["panel_version"]))
+        >= [3, 7, 0];
+    if hwid && !supported {
+        tracing::warn!(sid, "HWID limit unchanged on unsupported panel version")
+    }
     for k in keys {
-        if let Some(row) = seen.get(s(&k["panel_email"])) {
-            save(&tx, &k, row, &row["traffic"], checked)?;
+        if let Some(row) = seen.get(s(&k["panel_email"]))
+            && save(&tx, &k, row, &row["traffic"], checked)?
+            && (!hwid || supported)
+            && row["limitIp"].is_i64()
+        {
+            let kid = n(&k["id"]);
+            let Some(limit) = k["devices"].as_i64() else {
+                continue;
+            };
+            if n(&row["limitIp"]) != if hwid { 0 } else { limit }
+                || supported && n(&row["limitHwid"]) != if hwid { limit } else { 0 }
+            {
+                tx.execute("INSERT INTO rust_key_sync(key_id,access_dirty) VALUES(?,1) ON CONFLICT(key_id) DO UPDATE SET access_dirty=1",[kid])?;
+            }
         }
     }
     tx.commit()?;
