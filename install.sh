@@ -2,6 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
+default_release=rust-v0.1.0-beta.1
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -201,7 +202,8 @@ menu() {
         [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
         case $choice in
             1)
-                read -rp 'Тег rust-v… или каталог с архивом > ' source
+                read -rp "Тег или каталог с архивом [$default_release] > " source
+                source=${source:-$default_release}
                 read -rp 'Язык (ar de en es fa fr id ja pt ru sk tr vi zh-CN zh-TW) [ru] > ' lang
                 read -rp 'Telegram ID администраторов через запятую > ' admins
                 read -rp 'Порт [авто] > ' port
@@ -232,7 +234,8 @@ menu() {
                        if [[ $action == ДА ]]; then bash "$0" web "$name" "$host" acme "$source" --accept-tos || :; fi ;;
                esac ;;
             8) bash "$0" web-off "$name" || : ;;
-            9) read -rp 'Тег rust-v… или каталог с архивом > ' source
+            9) read -rp "Тег или каталог с архивом [$default_release] > " source
+               source=${source:-$default_release}
                bash "$0" upgrade "$name" "$source" || : ;;
             10) read -rp 'Для отката данных повторите имя > ' action
                 if [[ $action == "$name" ]]; then bash "$0" rollback "$name" || :; fi ;;
@@ -256,6 +259,13 @@ unit=yadrenovpn-$name.service
 service=/etc/systemd/system/$unit
 archive=yadrenovpn-x86_64-unknown-linux-musl.tar.gz
 previous=$folder/rust-backups
+if [[ $action == upgrade ]]; then
+    for extdir in "$folder/app/custom_extensions" "$folder/custom_extensions"; do
+        if [[ -d $extdir && ! -L $extdir ]] && [[ -n $(find "$extdir" -type f -name '*.py' -print -quit) ]]; then
+            printf '%s\n' "Внимание! В $extdir есть расширения Python. Rust сохранит файлы, но не загрузит их. Для запуска перенесите модули по инструкции в RUST.md." >&2
+        fi
+    done
+fi
 owner="# Managed by YadrenoVPN local manager: $name"
 proxy=/etc/nginx/conf.d/yadrenovpn-$name.conf
 renew=/etc/systemd/system/yadrenovpn-cert-$name.service
