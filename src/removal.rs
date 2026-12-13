@@ -192,27 +192,15 @@ async fn remove(
     if let Some(proof) = confirmed {
         require(proof == fingerprint(&expected), PENDING)?;
     }
-    let mut remotes = vec![];
-    for k in &expected.keys {
-        if n(&k["server_id"]) <= 0 {
-            continue;
-        }
-        let email = s(&k["panel_email"]).to_lowercase();
-        if !(email.starts_with("user_") || email.starts_with("site_")) {
-            require(policy.is_none(), REFUSED)?;
-            continue;
-        }
-        require(!s(&k["sub_id"]).is_empty(), REFUSED)?;
-        if let Some(p) = policy {
-            verify_expired(&keys::connect(app, k).await?, k, p.cutoff).await?;
-        }
-        remotes.push(k.clone());
-    }
+    let remotes = check_remotes(app, &expected, policy).await?;
     let admins = app.cfg.admin_ids.clone();
     let initial = expected.clone();
     db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         require(snapshot(&tx, uid, &admins, policy)? == initial, PENDING)?;
+        if let Some(policy) = policy {
+            require(enabled(&tx, policy)?, REFUSED)?;
+        }
         fence(&tx, &initial, policy.is_some())?;
         tx.commit()?;
         Ok(())
@@ -301,16 +289,21 @@ pub async fn dialog(
 pub async fn scheduled(app: &App) -> Result<()> {
     let policy=db::run(&app.db,|c|{
         if setting(c,"account_cleanup_enabled")?!="1"{return Ok(None)}
-        let bounded=|key,default|->Result<i64>{Ok(setting(c,key)?.parse::<i64>().ok().filter(|n|(1..=3650).contains(n)).unwrap_or(default)*86400)};
-        let cutoff=now()-bounded("account_cleanup_days",30)?;
-        let interval=bounded("account_cleanup_interval",1)?;
+        let cutoff=now()-span(c,"account_cleanup_days",30)?;
+        let interval=span(c,"account_cleanup_interval",1)?;
         let inserted=c.execute("INSERT INTO account_cleanup_runs(started_at) SELECT unixepoch() WHERE NOT EXISTS(SELECT 1 FROM account_cleanup_runs WHERE started_at>unixepoch()-?)",[interval])?;
         Ok((inserted==1).then_some(Policy{cutoff,run:c.last_insert_rowid()}))
     }).await?;
     let Some(policy) = policy else { return Ok(()) };
     let mut after = 0;
     loop {
-        let batch=db::run(&app.db,move|c|rows(c,"SELECT id FROM users WHERE id>? AND merged_into_user_id IS NULL AND coalesce(personal_balance,0)<=0 AND (deletion_pending=0 OR auto_deletion_pending=1) AND coalesce(last_activity_at,unixepoch(created_at))<=? ORDER BY id LIMIT 80",[after,policy.cutoff])).await?;
+        let batch = db::run(&app.db, move |c| {
+            if !enabled(c, policy)? {
+                return Ok(vec![]);
+            }
+            candidates(c, after, policy.cutoff, 80)
+        })
+        .await?;
         if batch.is_empty() {
             break;
         }
@@ -363,4 +356,154 @@ fn protects_admins_and_accounts_with_money() -> Result<()> {
     assert_eq!(one(&c, "SELECT count(*) AS cnt FROM users", [])?["cnt"], 1);
     assert_eq!(one(&c, "SELECT id FROM users", [])?["id"], owner);
     db::check(&c)
+}
+
+async fn check_remotes(
+    app: &App,
+    expected: &Snapshot,
+    policy: Option<Policy>,
+) -> Result<Vec<Value>> {
+    let mut remotes = vec![];
+    for k in &expected.keys {
+        if n(&k["server_id"]) <= 0 {
+            continue;
+        }
+        let email = s(&k["panel_email"]).to_lowercase();
+        if !(email.starts_with("user_") || email.starts_with("site_")) {
+            require(policy.is_none(), REFUSED)?;
+            continue;
+        }
+        require(!s(&k["sub_id"]).is_empty(), REFUSED)?;
+        if let Some(p) = policy {
+            verify_expired(&keys::connect(app, k).await?, k, p.cutoff).await?;
+        }
+        remotes.push(k.clone());
+    }
+    Ok(remotes)
+}
+
+fn span(c: &Connection, key: &str, default: i64) -> Result<i64> {
+    Ok(setting(c, key)?
+        .parse::<i64>()
+        .ok()
+        .filter(|n| (1..=3650).contains(n))
+        .unwrap_or(default)
+        * 86400)
+}
+
+fn enabled(c: &Connection, p: Policy) -> Result<bool> {
+    Ok(setting(c, "account_cleanup_enabled")? == "1"
+        && p.cutoff <= now() - span(c, "account_cleanup_days", 30)?)
+}
+
+fn candidates(c: &Connection, after: i64, cutoff: i64, limit: i64) -> Result<Vec<Value>> {
+    rows(c,"SELECT id,datetime(coalesce(last_activity_at,unixepoch(created_at)),'unixepoch') as activity
+        FROM users WHERE id>? AND merged_into_user_id IS NULL AND coalesce(personal_balance,0)<=0
+        AND (deletion_pending=0 OR auto_deletion_pending=1)
+        AND coalesce(last_activity_at,unixepoch(created_at))<=? ORDER BY id LIMIT ?",[after,cutoff,limit])
+}
+
+pub async fn overview(app: &App, action: &str) -> Result<Value> {
+    use telegram::{btn, page};
+    let mut kb = vec![vec![btn("⬅️ Назад", "admin_cleanup:open")]];
+    let mut out = String::new();
+    match action {
+        "open" => {
+            let (enabled, days, interval, total) = db::run(&app.db, |c| {
+                Ok((
+                    setting(c, "account_cleanup_enabled")? == "1",
+                    span(c, "account_cleanup_days", 30)? / 86400,
+                    span(c, "account_cleanup_interval", 1)? / 86400,
+                    n(&one(
+                        c,
+                        "SELECT SUM(removed) AS total FROM account_cleanup_runs",
+                        [],
+                    )?["total"]),
+                ))
+            })
+            .await?;
+            out = format!(
+                "<b>Очистка неактивных аккаунтов</b>\n{}\nУдалено за всё время — {total}.\n\nСохраняются аккаунты администраторов и пользователей с положительным балансом, активной подпиской или незавершённым платежом.",
+                if enabled {
+                    "Включена"
+                } else {
+                    "Выключена"
+                }
+            );
+            kb = vec![
+                vec![btn("Автоматическая очистка", "admin_cfg:open:4")],
+                vec![
+                    btn(&format!("Неактивность · {days} сут."), "admin_cfg:open:5"),
+                    btn(&format!("Интервал · {interval} сут."), "admin_cfg:open:6"),
+                ],
+                vec![
+                    btn("Предварительный просмотр", "admin_cleanup:preview"),
+                    btn("Журнал", "admin_cleanup:journal"),
+                ],
+                vec![btn("⬅️ Назад", "admin_bot_settings")],
+            ];
+        }
+        "journal" => {
+            out.push_str("<b>Журнал очистки</b> · UTC\n");
+            let logs=db::run(&app.db,|c| rows(c,"SELECT datetime(started_at,'unixepoch') as stamp, finished_at, examined,removed,deferred,errors FROM account_cleanup_runs ORDER BY id DESC LIMIT 15",[])).await?;
+            if logs.is_empty() {
+                out.push_str("\nПроверок пока не было.")
+            }
+            for v in logs {
+                out.push_str(&format!(
+                    "\n{} · {}\nПроверено {}, удалено {}, отложено {}, ошибок {}.\n",
+                    s(&v["stamp"]),
+                    if v["finished_at"].is_null() {
+                        "без отметки завершения"
+                    } else {
+                        "завершено"
+                    },
+                    v["examined"],
+                    v["removed"],
+                    v["deferred"],
+                    v["errors"]
+                ));
+            }
+        }
+        "preview" => {
+            let (p, batch) = db::run(&app.db, |c| {
+                let cutoff = now() - span(c, "account_cleanup_days", 30)?;
+                Ok((Policy { cutoff, run: 0 }, candidates(c, 0, cutoff, 50)?))
+            })
+            .await?;
+            out.push_str("<b>Предварительный просмотр</b>\nПроверяем до 50 записей и показываем до 15 кандидатов. Данные не изменены.\n");
+            let mut shown = 0;
+            let mut unknown = 0;
+            for v in batch {
+                let id = n(&v["id"]);
+                let admins = app.cfg.admin_ids.clone();
+                let snap = db::run(&app.db, move |c| snapshot(c, id, &admins, Some(p))).await;
+                let check = match snap {
+                    Ok(snap) => check_remotes(app, &snap, Some(p)).await,
+                    Err(e) => Err(e),
+                };
+                match check {
+                    Ok(_) => {
+                        out.push_str(&format!("\nID {id} · {} UTC", s(&v["activity"])));
+                        shown += 1;
+                        if shown >= 15 {
+                            break;
+                        }
+                    }
+                    Err(e)
+                        if e.downcast_ref::<Fault>()
+                            .is_some_and(|x| x.0 == REFUSED || x.0 == PENDING) => {}
+                    Err(_) => unknown += 1,
+                }
+            }
+            if shown == 0 {
+                out.push_str("\nВ выборке нет подтверждённых кандидатов.")
+            }
+            if unknown > 0 {
+                out.push_str(&format!("\nНе удалось проверить {unknown}."));
+            }
+        }
+        _ => bail!(Fault("invalid_request")),
+    };
+    Ok(page(&out, kb))
 }

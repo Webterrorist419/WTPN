@@ -159,12 +159,14 @@ fn targets(c: &Connection, chat: i64, mask: u16) -> Result<i64> {
     )?;
     Ok(c.changes() as i64)
 }
-async fn run(app: App, chat: i64, mid: i64, mask: u16) -> Result<()> {
+async fn run(app: App, chat: i64, material: Value, mask: u16, nonce: String) -> Result<()> {
+    let master = broadcast::prepare(&app, chat, &material, &nonce).await?;
+    let mut stopped = false;
     let sql = predicate(mask, true)?;
     let mut sent = 0;
     let mut failed = 0;
     let mut last = 0;
-    loop {
+    'sending: loop {
         let query=format!("SELECT a.uid,a.tg FROM rust_recipients a JOIN users u ON u.id=a.uid AND u.telegram_id=a.tg
             WHERE a.admin=? AND a.uid>? AND {sql} ORDER BY a.uid LIMIT 100");
         let users = db::run(&app.db, move |c| rows(c, &query, [chat, last])).await?;
@@ -174,13 +176,19 @@ async fn run(app: App, chat: i64, mid: i64, mask: u16) -> Result<()> {
         for user in users {
             last = n(&user["uid"]);
             let tg = n(&user["tg"]);
-            match telegram::call(
-                &app,
-                "copyMessage",
-                json!({"chat_id":tg,"from_chat_id":chat,"message_id":mid}),
-            )
-            .await
-            {
+            let condition = predicate(mask, true)?;
+            let eligible=db::run(&app.db,move|c| {
+                let v=one(c, &format!("SELECT stopped, EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.telegram_id=? AND {condition}) AS eligible FROM rust_sending WHERE admin=?"),[last,tg,chat])?;
+                Ok((v.is_null() || n(&v["stopped"])!=0, n(&v["eligible"])!=0))
+            }).await?;
+            if eligible.0 {
+                stopped = true;
+                break 'sending;
+            }
+            if !eligible.1 {
+                continue;
+            }
+            match broadcast::send(&app, tg, chat, &material, master).await {
                 Ok(_) => sent += 1,
                 Err(e) => {
                     failed += 1;
@@ -201,13 +209,30 @@ async fn run(app: App, chat: i64, mid: i64, mask: u16) -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_millis(54)).await;
         }
     }
+    let mut report = if stopped {
+        "🛑 Рассылка остановлена.".to_string()
+    } else {
+        "📢 Рассылка завершена.".to_string()
+    };
+    let mut kb = vec![];
+    if master > 0 {
+        if material["delivery_mode"] == "preserve" {
+            report.push_str(" Закрыть голосование может автор исходного опроса.");
+        } else {
+            kb.push(vec![btn(
+                "Закрыть опрос",
+                &format!("admin_mail_close:{nonce}"),
+            )]);
+        }
+    }
+    kb.push(vec![btn("Назад", "admin_marketing")]);
     telegram::deliver(
         &app,
         chat,
         0,
         page(
-            &format!("📢 Доставлено {sent}. Ошибок {failed}."),
-            vec![vec![btn("Назад", "admin_marketing")]],
+            &format!("{report}\nДоставлено {sent}. Ошибок {failed}."),
+            kb,
         ),
     )
     .await
@@ -223,22 +248,25 @@ pub async fn handle(
     let back = vec![btn("⬅️ Назад", "admin_marketing")];
     let arg = args.get(1).copied().unwrap_or("");
     let action = args[0];
+    if matches!(action, "admin_mail_stop" | "admin_mail_close") {
+        return broadcast::control(app, action, arg).await;
+    }
     if action == "admin_send" {
         require(
-            !arg.is_empty() && previous["nonce"] == arg && n(&previous["mid"]) > 0,
+            !arg.is_empty() && previous["nonce"] == arg && previous["material"].is_object(),
             "access_denied",
         )?;
         let mask = u16::try_from(n(&previous["mask"]))?;
         let total = n(&previous["total"]);
-        let mid = n(&previous["mid"]);
+        let material = previous["material"].clone();
+        let nonce = arg.to_owned();
+        let task = nonce.clone();
         db::run(&app.db, move |c| {
             let tx = c.transaction()?;
-            tx.execute_batch(
-                "CREATE TEMP TABLE IF NOT EXISTS rust_sending(admin INTEGER PRIMARY KEY)",
-            )?;
-            require(
-                tx.execute("INSERT OR IGNORE INTO rust_sending VALUES(?)", [chat])? == 1,
-                "operation_pending",
+            require(broadcast::active(&tx)?.is_empty(), "operation_pending")?;
+            tx.execute(
+                "INSERT INTO rust_sending(admin,nonce) VALUES(?,?)",
+                params![chat, task],
             )?;
             require(
                 total > 0 && targets(&tx, chat, mask)? == total,
@@ -250,8 +278,18 @@ pub async fn handle(
         .await?;
         let app = app.clone();
         tokio::spawn(async move {
-            if run(app.clone(), chat, mid, mask).await.is_err() {
+            if run(app.clone(), chat, material, mask, nonce).await.is_err() {
                 tracing::warn!("broadcast interrupted");
+                let _ = telegram::deliver(
+                    &app,
+                    chat,
+                    0,
+                    page(
+                        "Рассылка прервана. Проверьте доступность исходного сообщения и Telegram.",
+                        vec![vec![btn("К рассылкам", "admin_broadcast")]],
+                    ),
+                )
+                .await;
             }
             let _ = db::run(&app.db, move |c| {
                 c.execute("DELETE FROM rust_recipients WHERE admin=?", [chat])?;
@@ -260,7 +298,10 @@ pub async fn handle(
             })
             .await;
         });
-        return Ok(page("📢 Рассылка запущена", vec![back]));
+        return Ok(page(
+            "📢 Рассылка запущена",
+            vec![vec![broadcast::stop_button(arg)], back],
+        ));
     }
     let mask = match action {
         "admin_broadcast" => {
@@ -270,7 +311,8 @@ pub async fn handle(
             require(previous["next"] == "admin_preview", "access_denied")?;
             u16::try_from(n(&previous["mask"]))?
         }
-        "admin_audience" | "admin_compose" => arg.parse::<u16>()?,
+        "admin_mail_poll" => u16::try_from(n(&previous["mask"]))?,
+        "admin_audience" | "admin_compose" | "admin_mail_saved" => arg.parse::<u16>()?,
         _ => bail!(Fault("invalid_request")),
     };
     let sql = predicate(mask, true)?;
@@ -310,38 +352,26 @@ pub async fn handle(
             vec![back],
         ));
     }
-    if action == "admin_preview" {
-        let mid = n(&msg["message_id"]);
-        require(
-            total > 0 && mid > 0 && msg["successful_payment"].is_null(),
-            "action_unavailable",
-        )?;
-        let nonce = token(12);
-        telegram::call(
-            app,
-            "copyMessage",
-            json!({"chat_id":chat,"from_chat_id":chat,"message_id":mid}),
-        )
-        .await?;
-        remember(
-            app,
-            chat,
-            json!({"mid":mid,"mask":mask,"nonce":nonce,"total":total}),
-        )
-        .await;
-        return Ok(page(
-            &desc,
-            vec![
-                vec![btn(
-                    &format!("✅ Отправить ({total})"),
-                    &format!("admin_send:{nonce}"),
-                )],
-                back,
-            ],
-        ));
+    if matches!(
+        action,
+        "admin_preview" | "admin_mail_poll" | "admin_mail_saved"
+    ) {
+        return broadcast::preview(app, chat, args, msg, previous, mask, total).await;
     }
     let mut kb = labels(app, true, mask);
-    if total > 0 {
+    let (active, saved) = db::run(&app.db, |c| {
+        Ok((broadcast::active(c)?, !broadcast::saved(c)?.is_null()))
+    })
+    .await?;
+    if !active.is_empty() {
+        kb.push(vec![broadcast::stop_button(&active)]);
+    } else if total > 0 {
+        if saved {
+            kb.push(vec![btn(
+                "Посмотреть сохранённое сообщение",
+                &format!("admin_mail_saved:{mask}"),
+            )]);
+        }
         kb.push(vec![btn(
             "Создать сообщение",
             &format!("admin_compose:{mask}"),

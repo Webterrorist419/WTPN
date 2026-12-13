@@ -73,6 +73,73 @@ def screen(i, uid, value):
     return response["text"], {x.get("callback_data", x.get("text")): x for x in buttons}
 
 
+def mail_test(work):
+    dbfile = Path(work, "data/vpn_bot.db")
+    with sqlite3.connect(dbfile) as db:
+        db.execute("UPDATE users SET is_bot_blocked=1 WHERE telegram_id!=1")
+    def callback(data, prefix):
+        return next(x["callback_data"] for row in data["reply_markup"]["inline_keyboard"]
+                    for x in row if x.get("callback_data","").startswith(prefix))
+
+    def submit(i, mode):
+        screen(i, 1, "admin_compose:0")
+        incoming.put({"update_id":i+1, "message":{"message_id":i+1, "from":{"id":1},
+           "chat":{"id":1,"type":"private"}, "poll":{"type":"regular","question":"QA",
+           "total_voter_count":3,"is_closed":False,"is_anonymous":True,"allows_multiple_answers":False}}})
+        pick=callback(outgoing.get(timeout=10)[1], "admin_mail_poll:"+mode+":")
+        update(i+2,1,pick)
+        expected="copyMessage" if mode=="clean" else "forwardMessage"
+        assert outgoing.get(timeout=10)[0]==expected
+        update(i+3,1,callback(outgoing.get(timeout=10)[1],"admin_send:"))
+        batch=[outgoing.get(timeout=10) for _ in range(4)]
+        assert [m for m,data in batch if m in {"copyMessage","forwardMessage"}]==[expected,"forwardMessage"]
+        report=next(data for m,data in batch if "Доставлено 1" in data.get("text",""))
+        time.sleep(.1)
+        if mode=="clean":
+            update(i+4,1,callback(report,"admin_mail_close:"))
+            method,args=outgoing.get(timeout=10)
+            assert method=="stopPoll" and args=={"chat_id":1,"message_id":8}
+            assert "закрыто" in outgoing.get(timeout=10)[1]["text"]
+        else:
+            assert "автор" in report["text"] and "admin_mail_close" not in str(report)
+        return callback(next(d for m,d in batch if "запущена" in d.get("text","")), "admin_mail_stop:")
+    stale=submit(600, "clean")
+    submit(610, "preserve")
+    with sqlite3.connect(dbfile) as db:
+        db.executemany("INSERT INTO users(telegram_id,referral_code,last_activity_at) VALUES(?,?,unixepoch())",
+                       [(99000+i, "campaign"+str(i)) for i in range(42)])
+        db.execute("UPDATE settings SET value=? WHERE key='broadcast_message'",
+                   [json.dumps({"text":"Saved %user_name% / %telegram_id%","photo_file_id":"qa-image"})])
+    update(620,1,"admin_mail_saved:0")
+    meth,data=outgoing.get(timeout=10)
+    assert meth=="sendPhoto" and data["caption"]=="Saved &lt;test&gt; / 1" and data["photo"]=="qa-image", (meth,data)
+    update(621,1,callback(outgoing.get(timeout=10)[1],"admin_send:"))
+    first=outgoing.get(timeout=10)
+    while first[0]=="sendPhoto":
+        first=outgoing.get(timeout=10)
+    stop=callback(first[1],"admin_mail_stop:")
+    assert stop!=stale
+    update(622,1,stale)
+    # A stale stop request must have no effect on a newer broadcast.
+    seen=0
+    while seen<3:
+        meth,data=outgoing.get(timeout=10)
+        if meth=="sendPhoto":
+            seen+=1
+        else:
+            assert "остановлена" not in data.get("text","")
+    update(623,1,stop)
+    replies=[]
+    for _ in range(48):
+        meth,data=outgoing.get(timeout=10)
+        if meth!="sendPhoto":
+            replies.append(data.get("text",""))
+        if any("Рассылка остановлена" in t for t in replies) and any("Остановка запрошена" in t for t in replies):
+            break
+    assert any("Рассылка остановлена" in t and "Доставлено 43" not in t for t in replies), replies
+    print("Clean/shared polls, preserved votes, close, legacy photo, substitution, stale stop and cancellation passed")
+
+
 def run(executable, fixture):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -424,6 +491,18 @@ def run(executable, fixture):
                 assert db.execute("SELECT text_custom FROM pages WHERE page_key='main'").fetchone()==("custom QA",)
             assert "cmd_my_keys" in screen(297,1,"/start")[1]
             print("Confirmed customization reset, rejected phrase, snapshot and user preservation passed")
+            assert "admin_cleanup:open" in screen(569,1,"admin_bot_settings")[1]
+            assert "admin_cleanup:journal" in screen(570,1,"admin_cleanup:open")[1]
+            assert "Журнал очистки" in screen(571,1,"admin_cleanup:journal")[0]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                ids=[db.execute("INSERT INTO users(telegram_id,referral_code,last_activity_at,personal_balance) VALUES(?,?,1,?)",
+                     (99201+i,"old"+str(i),i)).lastrowid for i in range(2)]
+            preview=screen(572,1,"admin_cleanup:preview")[0]
+            assert "ID "+str(ids[0])+" ·" in preview and "ID "+str(ids[1])+" ·" not in preview,preview
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT COUNT(*) FROM users WHERE id IN (?,?)",ids).fetchone()==(2,)
+            print("Cleanup journal and read-only preview protect positive balances")
+            mail_test(work)
         finally:
             process.terminate()
             process.wait(timeout=15)

@@ -187,6 +187,9 @@ pub async fn handle(
     if matches!(action, "admin_ticket" | "admin_reply" | "admin_answer") {
         return support::admin(app, chat, &args, message, &previous).await;
     }
+    if action == "admin_cleanup" {
+        return removal::overview(app, arg).await;
+    }
     if action == "admin_sync" {
         return panel_sync::handle(app, chat, &args, &previous).await;
     }
@@ -216,7 +219,15 @@ pub async fn handle(
     }
     if matches!(
         action,
-        "admin_broadcast" | "admin_audience" | "admin_compose" | "admin_preview" | "admin_send"
+        "admin_broadcast"
+            | "admin_audience"
+            | "admin_compose"
+            | "admin_preview"
+            | "admin_send"
+            | "admin_mail_saved"
+            | "admin_mail_stop"
+            | "admin_mail_poll"
+            | "admin_mail_close"
     ) {
         return audience::handle(app, chat, &args, message, &previous).await;
     }
@@ -497,6 +508,7 @@ pub async fn handle(
                 buttons.push(line("📝 Страницы","admin_pages"));
                 buttons.push(line("🧩 Расширения","admin_modules"));
                 buttons.push(line("⚙️ Устройства, сроки, уведомления и оформление","admin_cfg:list"));
+                buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
                 buttons.push(line("📦 Создать резервную копию","admin_backup"));
                 for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
             },

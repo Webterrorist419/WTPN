@@ -382,6 +382,9 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     ] {
         vars.insert(name.into(), value);
     }
+    if screen == "broadcast_template" {
+        return Ok(json!({"text":expand(s(&ctx["content"]),&vars)}));
+    }
     let raw = one(
         c,
         "SELECT coalesce(text_custom,text_default) AS text,buttons_custom,buttons_default,coalesce(image_custom,image_default) AS media,coalesce(media_type_custom,media_type_default) AS kind FROM pages WHERE page_key=? AND page_kind IN ('core','custom','legacy_custom')",

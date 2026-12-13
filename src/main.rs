@@ -4,6 +4,7 @@ mod api;
 mod audience;
 mod auth;
 mod backup;
+mod broadcast;
 mod catalog_admin;
 mod composition;
 mod config;
