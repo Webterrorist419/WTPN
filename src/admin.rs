@@ -187,6 +187,18 @@ pub async fn handle(
     if matches!(action, "admin_ticket" | "admin_reply" | "admin_answer") {
         return support::admin(app, chat, &args, message, &previous).await;
     }
+    if action.starts_with("admin_promo_")
+        || matches!(
+            action,
+            "admin_codes"
+                | "admin_addpromo"
+                | "admin_newpromo"
+                | "admin_coupon_batch"
+                | "admin_coupon_generate"
+        )
+    {
+        return promotions::handle(app, chat, command, text, &previous).await;
+    }
     if action == "admin_cleanup" {
         return removal::overview(app, arg).await;
     }
@@ -268,10 +280,6 @@ pub async fn handle(
             "Telegram ID / @username / #ID".into(),
         )),
         "admin_credit" => Some((format!("admin_amount:{id}"), "± 100.00".into())),
-        "admin_addpromo" => Some((
-            format!("admin_newpromo:{arg}"),
-            "Код | % | дней | лимит".into(),
-        )),
         "admin_editname" => Some((format!("admin_tariffname:{id}"), "✏️ Название".into())),
         "admin_editprice" => Some((format!("admin_tariffprice:{id}"), "💳 100.00".into())),
         _ => None,
@@ -315,7 +323,6 @@ pub async fn handle(
         let app=&owned;
         let tr=|key:&str|translate(app,key);
         let args=cmd.split(':').collect::<Vec<_>>();
-        let arg=args.get(1).copied().unwrap_or("");
         let text=value.as_str();
         let mut buttons=vec![];
         let mut title:String;
@@ -377,14 +384,6 @@ pub async fn handle(
                 require(!t.is_null(),"tariff_unavailable")?;
                 keys::draft(&tx,id,&t)?;tab="admin_user";
             },
-            "admin_newpromo"=>{
-                require(fields.len()==4&&matches!(arg,"promo"|"coupon"),"invalid_request")?;
-                let days=fields[2].parse::<i64>()?;
-                let limit=fields[3].parse::<i64>()?;
-                tx.execute("INSERT INTO promo_codes(type,code,discount_percent,expires_at,activation_limit,created_by_admin_id) VALUES(?,?,?,datetime('now','+'||?||' days'),?,?)",params![arg,fields[0],fields[1].parse::<i64>()?,days,limit,chat])?;
-                tab="admin_marketing";
-            },
-            "admin_promo_toggle"=>{tx.execute("UPDATE promo_codes SET is_active=1-is_active WHERE id=?",[id])?;tab="admin_marketing";},
             _=>{}
         }
         match tab{
@@ -495,13 +494,6 @@ pub async fn handle(
                 title=tr("admin_misc.admin_main_menu_kb.4");
                 buttons.push(line("👥 Реферальная программа","admin_refs"));
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_bot_settings"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
-            },
-            "admin_codes"=>{
-                parent="admin_marketing";title=arg.into();
-                buttons.push(line("➕",&format!("admin_addpromo:{arg}")));
-                for p in rows(&tx,"SELECT id,code,discount_percent,is_active FROM promo_codes WHERE type=? ORDER BY id DESC LIMIT 80",[arg])?{
-                    buttons.push(line(&format!("{} {} · {}%",if p["is_active"]==1{"✅"}else{"⬜"},s(&p["code"]),p["discount_percent"]),&format!("admin_promo_toggle:{}",p["id"])));
-                }
             },
             "admin_bot_settings"=>{
                 title=tr("admin_misc.admin_main_menu_kb.5");

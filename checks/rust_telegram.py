@@ -502,6 +502,21 @@ def run(executable, fixture):
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                 assert db.execute("SELECT COUNT(*) FROM users WHERE id IN (?,?)",ids).fetchone()==(2,)
             print("Cleanup journal and read-only preview protect positive balances")
+            assert "admin_coupon_batch" in screen(575,1,"admin_codes:coupon")[1]
+            screen(576,1,"admin_coupon_batch")
+            first=message(577,1,"20 | 14 | 500")
+            last=outgoing.get(timeout=10)[1]
+            assert "<pre>" in first["text"] and "<pre>" in last["text"] and max(len(d["text"]) for d in (first,last)) < 4096
+            assert "admin_codes:coupon:20" in screen(578,1,"admin_codes:coupon")[1]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT COUNT(DISTINCT code) FROM promo_codes WHERE source='admin_generated' AND activation_limit=1 AND snapshot_lifetime_days=14 AND discount_percent=20").fetchone()==(500,)
+            screen(579,1,"admin_addpromo:promo")
+            detail=message(580,1,"Check123 | 25 | 0 | 0")
+            assert "без срока" in detail["text"] and "∞" in detail["text"],detail
+            change=next(b["callback_data"] for row in detail["reply_markup"]["inline_keyboard"] for b in row if b["callback_data"].endswith(":discount"))
+            screen(581,1,change)
+            assert "Скидка 33%" in message(582,1,"33")["text"]
+            print("Batch of 500 single-use coupons, pagination, unlimited promo code and discount edit passed")
             mail_test(work)
         finally:
             process.terminate()

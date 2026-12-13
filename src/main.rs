@@ -32,6 +32,7 @@ mod panel_sync;
 mod payment;
 mod policy;
 mod profile;
+mod promotions;
 mod provider;
 mod publication;
 mod removal;

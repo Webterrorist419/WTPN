@@ -2,7 +2,7 @@
 
 **Автор оригинального YadrenoVPN — [plushkin](https://github.com/plushkinv).** [Исходный проект](https://github.com/plushkinv/YadrenoVPN) · [Стабильная ветка](https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/tree/main).
 
-[Скачать предварительную сборку Linux x86-64 и SHA-256](https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/releases/tag/rust-v0.1.0-beta.1) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
+[Скачать предварительную сборку Linux x86-64 и SHA-256](https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/releases/tag/rust-v0.1.0-beta.2) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
 
 Ветка `rust-port` содержит сервер на Rust. Один исполняемый файл обслуживает Telegram-бота, сайт, Mini App, SQLite, 3x-ui и платежи. Интерфейс и 15 переводов встроены в сборку. Администрирование ведётся по-русски. Python, Node.js и инструменты сборки на сервере не требуются.
 
@@ -11,7 +11,7 @@
 Для испытаний используйте отдельный токен и тестовую 3x-ui. При проверке миграции возьмите копию данных без рабочих ключей интеграций. Старые расширения Python требуют переноса. Перед переходом ознакомьтесь с [ограничениями](RUST.md#ограничения).
 
 ```bash
-tag=rust-v0.1.0-beta.1
+tag=rust-v0.1.0-beta.2
 archive=yadrenovpn-x86_64-unknown-linux-musl.tar.gz
 url="https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/releases/download/$tag"
 mkdir -m 700 yadreno-test && cd yadreno-test || exit 1

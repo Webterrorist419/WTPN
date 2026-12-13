@@ -96,6 +96,28 @@ async def run(which, folder, executable, session, password):
             elapsed = time.monotonic()-start
             cpu1, rss = usage(proc.pid)
             print(which, {"requests": len(latencies), "rps":round(len(latencies)/elapsed,1), "p95_ms": round(sorted(latencies)[int(.95*len(latencies))],2), "cpu_s": round(cpu1-cpu0,2),"rss_MiB":round(rss,1)}, flush=True)
+            # Keep the default benchmark comparable. A soak is opt-in and measured separately.
+            duration = int(os.getenv("QA_RUST_SOAK_SECONDS", "0")) if which == "Rust" else 0
+            if duration > 0:
+                began = time.monotonic()
+                next_sample = began
+                samples = count = 0
+                low = high = rss
+                while time.monotonic() - began < duration:
+                    batch_start = time.monotonic()
+                    result = await batch(16)
+                    assert all(isinstance(v, type(data[i % len(data)])) for i, (v, _) in enumerate(result))
+                    count += len(result)
+                    if batch_start >= next_sample:
+                        _, current = usage(proc.pid)
+                        low, high = min(low, current), max(high, current)
+                        next_sample = batch_start + 10
+                        samples += 1
+                        print("soak", int(batch_start-began), "s", count, "requests", round(current, 2), "MiB", flush=True)
+                    await asyncio.sleep(max(0, .032-(time.monotonic()-batch_start)))
+                cpu2, end_rss = usage(proc.pid)
+                print("soak completed", {"seconds": duration, "requests": count, "samples": samples,
+                    "cpu_s":round(cpu2-cpu1, 2), "rss_mib_min_max_end": [round(x,2) for x in (low,high,end_rss)]}, flush=True)
             async with client.post(base+"/api/v1/auth/login",json={"login":"existing","password":password},
                                    headers={"Origin":origin,"X-CSRF-Token":session["csrf"]}) as res:
                 assert res.status == 200 and (await res.json())["account_id"] == session["account_id"]
