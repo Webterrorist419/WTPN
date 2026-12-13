@@ -213,6 +213,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
                     let window=setting(c,"referral_attribution_window_hours")?.parse::<i64>().unwrap_or(0);
                     if window>0&&setting(c,"referral_enabled")?=="1"{
                         c.execute("UPDATE users SET referred_by=(SELECT id FROM users WHERE referral_code=? AND id<>? AND deletion_pending=0 AND referred_by IS NULL) WHERE id=? AND referred_by IS NULL AND unixepoch(created_at)+?*3600>=unixepoch()",params![code,id,id,window])?;
+                        if c.changes()>0{notices::referred(c,id)?;}
                     }
                     Ok(json!({"attributed":!one(c,"SELECT referred_by FROM users WHERE id=?",[id])?["referred_by"].is_null()}))
                 },

@@ -113,6 +113,11 @@ const FIELDS: &[(&str, &str, &str)] = &[
         "Домен ссылок Telegram",
         "t.me|telegram.me",
     ),
+    (
+        "referral_notification_levels",
+        "Уведомления по уровням",
+        "1|2|3|1,2|1,3|2,3|1,2,3",
+    ),
 ];
 
 fn validate(rule: &str, raw: &str) -> Result<String> {

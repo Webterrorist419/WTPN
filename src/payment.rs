@@ -100,7 +100,7 @@ fn convert(c: &Connection, minor: i64, from: &str, to: &str) -> Result<i64> {
         .and_then(|v| v.ceil().to_i64());
     Ok(converted.ok_or(Fault("quote_unavailable"))?)
 }
-fn active_promo(c: &Connection, uid: i64) -> Result<Value> {
+pub fn active_promo(c: &Connection, uid: i64) -> Result<Value> {
     one(
         c,
         "SELECT p.id,p.code,p.discount_percent FROM promo_codes p JOIN users u ON u.active_promo_code_id=p.id WHERE u.id=?1 AND p.is_active=1 AND (p.issued_to_user_id IS NULL OR p.issued_to_user_id=?1) AND (p.expires_at IS NULL OR datetime(p.expires_at)>CURRENT_TIMESTAMP) AND (p.activation_limit IS NULL OR p.usage_count+(SELECT count(*) FROM promo_redemptions r WHERE r.status='reserved' AND r.promo_code_id=p.id)<p.activation_limit) AND NOT EXISTS(SELECT 1 FROM promo_redemptions r WHERE r.promo_code_id=p.id AND r.user_id=?1 AND r.status IN ('reserved','applied'))",
@@ -406,6 +406,7 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
         )?;
     }
     rewards::apply(c, &v)?;
+    notices::paid(c, &v)?;
     let needs_panel =
         v["purpose"] == "key_renewal" && n(&api::owned(c, uid, kid.unwrap())?["server_id"]) > 0;
     c.execute("UPDATE payments SET status='paid',paid_at=CURRENT_TIMESTAMP,provider_confirmed_at=coalesce(provider_confirmed_at,CURRENT_TIMESTAMP),fulfilled_at=CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END,fulfillment_status=?,vpn_key_id=? WHERE order_id=?",params![needs_panel,if needs_panel{"pending"}else{"completed"},kid,id])?;
@@ -548,6 +549,9 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
         "operation_id",
         "tariff_id",
         "description",
+        "period_days",
+        "promo_code",
+        "discount_percent",
         "purpose",
         "status",
         "fulfillment_status",

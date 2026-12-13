@@ -24,6 +24,7 @@ mod lifecycle;
 mod links;
 mod module_jobs;
 mod modules;
+mod notices;
 mod pages;
 mod panel;
 mod payment;

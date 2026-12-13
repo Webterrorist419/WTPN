@@ -3,6 +3,10 @@ use tokio::time::{Duration, sleep};
 
 fn cleanup(c: &mut Connection) -> Result<()> {
     uploads::clean(c)?;
+    c.execute(
+        "DELETE FROM rust_notices WHERE created<unixepoch()-604800 OR attempts>=10",
+        [],
+    )?;
     let tx = c.transaction()?;
     tx.execute_batch("DELETE FROM account_link_requests WHERE expires_at<unixepoch()-86400;
         DELETE FROM account_email_tokens WHERE expires_at<unixepoch()-86400;
@@ -215,7 +219,8 @@ pub fn start(app: App) {
     }
     for (job, delay) in [
         ("keys", 60),
-        ("orders", 90),
+        ("orders", 45),
+        ("notices", 15),
         ("rewards", 30),
         ("links", 30),
         ("policy", 60),
@@ -229,6 +234,7 @@ pub fn start(app: App) {
                 let outcome = match job {
                     "keys" => recover_keys(&state).await,
                     "orders" => recover_orders(&state).await,
+                    "notices" => notices::run(&state).await,
                     "rewards" => rewards::reconcile(&state).await,
                     "links" => reconcile(&state).await,
                     "policy" => policy::run(&state).await,

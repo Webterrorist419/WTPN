@@ -241,6 +241,12 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         "CREATE TABLE IF NOT EXISTS rust_traffic_offsets (
         key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
         sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0));
+        CREATE TABLE IF NOT EXISTS rust_notices(
+            id TEXT PRIMARY KEY,recipient INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            subject INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,order_id TEXT REFERENCES payments(order_id) ON DELETE CASCADE,level INTEGER,
+            next_at INTEGER NOT NULL DEFAULT (unixepoch()),attempts INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL DEFAULT (unixepoch()));
+        CREATE INDEX IF NOT EXISTS rust_notices_due ON rust_notices(next_at);
         CREATE TABLE IF NOT EXISTS rust_key_sync(
             key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
             access_dirty INTEGER NOT NULL DEFAULT 0, month TEXT DEFAULT '', reset_stage TEXT DEFAULT '',
@@ -277,6 +283,9 @@ pub fn user(c: &Connection, tg: &Value, referrer: &str) -> Result<i64> {
         let payments = json!({"contract_version":1,"total_count":0,"successful_count":0,"paid_key_count":0,"last_payment_at":null,"has_ever_paid_key":false,"amounts_by_currency":{}});
         let payload = json!({"contract_version":if id>0{1}else{2},"event_id":event,"event":"user.registered","occurred_at":r["stamp"],"user_id":uid,"telegram_id":tg["id"],"user":{"user_id":uid,"telegram_id":tg["id"],"referrer_user_id":r["referred_by"],"payments":payments},"payment":null});
         c.execute("INSERT INTO core_events(event_id,event_name,source_id,occurred_at,payload) VALUES(?,'user.registered',?,?,?)",params![event,uid.to_string(),s(&r["created_at"]),payload.to_string()])?;
+        if n(&r["referred_by"]) > 0 {
+            notices::referred(c, uid)?;
+        }
     }
     if id > 0 {
         c.execute("UPDATE users SET username=?,first_name=?,last_name=?,last_activity_at=unixepoch(),is_bot_blocked=0 WHERE id=?",params![tg["username"].as_str(),tg["first_name"].as_str(),tg["last_name"].as_str(),uid])?;

@@ -84,6 +84,16 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         texts[s(&row["text_key"])] = row["text"].clone();
     }
     let mut vars = BTreeMap::<String, String>::new();
+    let discount = |p: &Value| {
+        if s(&p["code"]).is_empty() {
+            return String::new();
+        }
+        s(&texts["payment.quote.promo_line"])
+            .replace("%promo_code%", &html(s(&p["code"])))
+            .replace("%discount%", &n(&p["discount_percent"]).to_string())
+    };
+    vars.insert("payment_coupon".into(), s(&ctx["coupon"]).into());
+    vars.insert("экран_данные".into(), s(&ctx["coupon"]).into());
     let mut items = vec![];
     let mut view = screen;
     let mut key = Value::Null;
@@ -149,6 +159,10 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 .find(|t| t["id"] == sid)
                 .ok_or(Fault("tariff_unavailable"))?;
             vars.insert("payment_tariff".into(), html(s(&t["name"])));
+            vars.insert(
+                "payment_discount_line".into(),
+                discount(&payment::active_promo(c, uid)?),
+            );
             vars.insert("payment_amount".into(), money(t));
             let mut prefix = "pay";
             if kid > 0 {
@@ -413,6 +427,19 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     let pay = &ctx["payment"];
     if let Some(id) = pay["order_id"].as_str() {
+        vars.insert(
+            "payment_discount_line".into(),
+            discount(&json!({"code":pay["promo_code"],"discount_percent":pay["discount_percent"]})),
+        );
+        let days = n(&pay["period_days"]);
+        vars.insert(
+            "payment_term".into(),
+            if days > 0 {
+                s(&texts["format.days_short"]).replace("%days%", &days.to_string())
+            } else {
+                s(&texts["format.duration_unlimited"]).into()
+            },
+        );
         let nominal = format!(
             "{} {}",
             payment::amount(n(&pay["nominal_amount_minor"]), s(&pay["base_currency"])),

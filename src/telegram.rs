@@ -416,14 +416,18 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     {
         return deliver(app, chat, mid, view).await;
     }
-    let view = if command.starts_with("admin_") {
+    let mut view = if command.starts_with("admin_") {
         require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?
     } else {
         user_action(app, uid, chat, &command, message, idem).await?
     };
     if !view.is_null() {
+        let notice = view.as_object_mut().and_then(|o| o.remove("_notice"));
         deliver(app, chat, mid, view).await?;
+        if let Some(Value::String(id)) = notice {
+            notices::ack(app, id).await?;
+        }
     }
     Ok(())
 }
@@ -633,22 +637,46 @@ async fn user_action(
     };
     render(app, uid, target, ctx).await
 }
-async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Result<Value> {
+pub async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Result<Value> {
     let v = payment::process(app, uid, id, action).await?;
     if v["status"] == "canceled" {
         return render(app, uid, "payment_canceled", json!({})).await;
     }
     if v["status"] == "paid" {
-        if v["purpose"] == "balance_topup" {
-            return render(app, uid, "balance_topup_result", json!({"payment":v})).await;
+        let order = id.to_string();
+        let coupon = db::run(&app.db, move |c| notices::coupon(c, uid, &order)).await?;
+        let mut view = if v["purpose"] == "balance_topup" {
+            render(
+                app,
+                uid,
+                "balance_topup_result",
+                json!({"payment":v,"coupon":coupon}),
+            )
+            .await?
+        } else if v["access_status"] == "ready" {
+            let mut view = delivery(app, uid, n(&v["subscription_id"]), false).await?;
+            if !coupon.is_empty() {
+                view["text"] = json!(format!("{}\n\n{coupon}", s(&view["text"])));
+            }
+            view
+        } else if v["access_status"] == "unconfigured" {
+            render(
+                app,
+                uid,
+                "new_key_server_select",
+                json!({"kid":v["subscription_id"],"coupon":coupon}),
+            )
+            .await?
+        } else {
+            render(app, uid, "my_keys", json!({})).await?
+        };
+        if action != "read" {
+            view["_notice"] = json!(format!("order:{id}"));
         }
-        if v["access_status"] == "ready" {
-            return delivery(app, uid, n(&v["subscription_id"]), false).await;
-        }
-        return render(app, uid, "my_keys", json!({})).await;
+        return Ok(view);
     }
     if v["presentation"] == "placeholder" {
-        return render(app, uid, "demo_payment", json!({})).await;
+        return render(app, uid, "demo_payment", json!({"payment":v})).await;
     }
     if v["presentation"] == "telegram_invoice" {
         invoice::issue(app, uid, id, Some(chat)).await?;

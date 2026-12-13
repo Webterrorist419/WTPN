@@ -240,7 +240,7 @@ def run(executable, fixture):
                     assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("stars","local-stars-receipt","succeeded")
                 print("Stars invoice, invalid amount rejection and duplicate confirmation passed")
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
-                    for key,value in [("referral_enabled","1"),("referral_reward_type","balance"),("cards_enabled","1"),("cards_provider_token","qa-token"),("cards_currency","RUB"),("cards_yookassa_receipt","1")]:
+                    for key,value in [("referral_enabled","1"),("referral_reward_type","balance"),("cards_enabled","1"),("cards_provider_token","qa-token"),("cards_currency","RUB"),("cards_yookassa_receipt","1"),("coupon_auto_enabled","1")]:
                         db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",(key,value))
                 assert "RUB" in screen(251,2,"balance_topup")[0]
                 incoming.put({"update_id":252,"message":{"message_id":252,"from":{"id":2},"chat":{"id":2,"type":"private"},"text":"120,10"}})
@@ -253,9 +253,16 @@ def run(executable, fixture):
                 for i in [254,255]:
                     incoming.put({"update_id":i,"message":{"message_id":i,"chat":{"id":2,"type":"private"},"from":{"id":2},
                         "successful_payment":{"currency":"RUB","total_amount":12010,"invoice_payload":invoice["payload"],"telegram_payment_charge_id":"local-card"}}})
-                    assert "120.10" in outgoing.get(timeout=10)[1]["text"]
+                    notice=outgoing.get(timeout=10)[1]["text"]
+                    assert "120.10" in notice
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     assert db.execute("SELECT personal_balance FROM users WHERE telegram_id=2").fetchone()==(12010,)
+                    coupons=db.execute("SELECT code FROM promo_codes WHERE source=?",("auto_payment:"+invoice["payload"],)).fetchall()
+                    assert len(coupons)==1 and coupons[0][0] in notice
+                    db.execute("INSERT INTO promo_codes(type,code,discount_percent) VALUES('promo','LINKQA',15)")
+                assert "LINKQA" in screen(256,2,"/start pr_LINKQA")[0]
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    assert db.execute("SELECT count(*) FROM promo_link_visits WHERE code='LINKQA'").fetchone()==(1,)
                 print("Telegram top-up, card receipt and exactly one credit passed")
             assert "admin_providers" in screen(146,1,"admin_payments")[1]
             assert "admin_provider:stripe" in screen(147,1,"admin_providers")[1]
