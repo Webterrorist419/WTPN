@@ -339,6 +339,13 @@ pub async fn handle(
             Ok(i64::try_from(scaled)?)
         };
         match tab{
+            "admin_sub_format"=>{
+                match args.as_slice() {
+                    [_] => (),
+                    [_, format @ ("standard" | "json")] => set(&tx,"subscription_format",format)?,
+                    _ => bail!(Fault("invalid_request")),
+                }
+            },
             "admin_flag"=>{let flag=FLAGS.get(id as usize).ok_or(Fault("invalid_request"))?;let on=setting(&tx,flag)?!="1";if *flag=="coupon_lapsed_enabled"{coupons::toggle(&tx,on)?;}else{set(&tx,flag,if on{"1"}else{"0"})?;}tab="admin_bot_settings";},
             "admin_newgroup"=>{tx.execute("INSERT INTO tariff_groups(name) VALUES(?)",[text])?;tab="admin_groups";},
             "admin_newtariff"=>{
@@ -495,7 +502,17 @@ pub async fn handle(
                 buttons.push(line("👥 Реферальная программа","admin_refs"));
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_bot_settings"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
+            "admin_sub_format"=>{
+                parent="admin_bot_settings";
+                let current=subscriptions::Format::current(&tx)?;
+                title=format!("<b>Формат подписки · {}</b>\n\nВыбор действует для всех пользователей при следующем запросе ссылки. Пересоздавать ключи не нужно.\n\nДля JSON включите JSON-подписки в 3x-ui на каждом сервере. Иначе ссылка на нём будет недоступна.",current.label());
+                for (format, value) in [(subscriptions::Format::Standard,"standard"),(subscriptions::Format::Json,"json")] {
+                    let mark=if format==current {"✅ "} else {""};
+                    buttons.push(line(&format!("{mark}{}",format.label()),&format!("admin_sub_format:{value}")));
+                }
+            },
             "admin_bot_settings"=>{
+                buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line("📝 Страницы","admin_pages"));
                 buttons.push(line("🧩 Расширения","admin_modules"));

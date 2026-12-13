@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -43,6 +45,45 @@ class Browser:
                 self.cookies[key] = value
             self.csrf = self.cookies.get("__Host-yadreno_csrf", "")
             return data
+
+
+def subscription_formats(browser, database):
+    options = {"subEnable": True, "subURI": "https://plain.example/sub/",
+               "subJsonEnable": True, "subJsonURI": "https://json.example/custom/"}
+
+    class Settings(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.path == "/qa/panel/api/setting/all"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"success": True, "obj": options}).encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Settings) as panel:
+        thread = threading.Thread(target=panel.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sqlite3.connect(database) as db:
+                db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version)
+                           VALUES('QA','127.0.0.1',?,'/qa/','','','http','fixture','3.12.0')""", (panel.server_port,))
+                db.execute("UPDATE vpn_keys SET server_id=1,panel_email='qa',sub_id='abc123' WHERE id=1")
+            path = "subscriptions/1/access"
+            plain = browser.call(path)["url"]
+            assert plain == "https://plain.example/sub/abc123"
+            with sqlite3.connect(database) as db:
+                db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('subscription_format','json')")
+            access = browser.call(path)
+            assert access["url"] == "https://json.example/custom/abc123"
+            token = access["client_import_url"].split("token=")[1]
+            assert browser.call("client-import/resolve", {"token": token, "client": "happ"})["url"] == access["url"]
+            options["subJsonEnable"] = False
+            assert browser.call(path, expected=503)["code"] == "panel_unavailable"
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE settings SET value='standard' WHERE key='subscription_format'")
+            assert browser.call(path)["url"] == plain
+            print("Ordinary and JSON delivery, signed import, disabled endpoint and switch back passed")
+        finally:
+            panel.shutdown()
+            thread.join()
 
 
 def exercise(base, database):
@@ -148,6 +189,8 @@ def exercise(base, database):
             status = db.execute("SELECT state FROM subscription_composition_sync WHERE host_key_id=1").fetchone()
             assert status == ("synced",), status
         print("3x-ui composition, ownership and replay passed")
+    else:
+        subscription_formats(a, database)
     return a
 
 

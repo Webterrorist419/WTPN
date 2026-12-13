@@ -35,13 +35,13 @@ jobs:
           shellcheck install.sh deploy/package-rust.sh checks/rust_https.sh
           if command -v nginx >/dev/null; then sudo bash checks/rust_https.sh; fi
       - name: Check API, login and session persistence
-        run: python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
+        run: python3 checks/rust_smoke.py "target/$TARGET/release/wtpn"
       - name: Check Telegram polling and access controls
-        run: python3 checks/rust_telegram.py "target/$TARGET/release/yadrenovpn"
+        run: python3 checks/rust_telegram.py "target/$TARGET/release/wtpn"
       - name: Verify native modules, webhook queue and Mini App invoices
-        run: python3 -B checks/rust_modules.py "target/$TARGET/release/yadrenovpn"
+        run: python3 -B checks/rust_modules.py "target/$TARGET/release/wtpn"
       - name: Package static executable and installer
-        run: bash deploy/package-rust.sh "target/$TARGET/release/yadrenovpn"
+        run: bash deploy/package-rust.sh "target/$TARGET/release/wtpn"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
@@ -66,7 +66,7 @@ jobs:
             cd /tmp
             tar -xzf /dist/*.tar.gz
             cp rust-config.example.json rust-config.json
-            ./yadrenovpn --offline &
+            ./wtpn --offline &
             pid=$!
             for i in {1..50}; do
               if exec 3<>/dev/tcp/127.0.0.1/18764; then break; fi
@@ -93,7 +93,7 @@ jobs:
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == rust-v*-* ]]; then
-            flags+=(--prerelease --latest=false --notes "Тестовая сборка YadrenoVPN для Linux x86-64. Функциональная совместимость пока неполная. Используйте отдельного тестового бота и копию базы. Не обновляйте рабочие установки. Ограничения и инструкция https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/RUST.md")
+            flags+=(--prerelease --latest=false --notes "Тестовая сборка WTPN для Linux x86-64. Функциональная совместимость пока неполная. Используйте отдельного тестового бота и копию базы. Не обновляйте рабочие установки. Ограничения и инструкция https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/RUST.md")
           else
             flags+=(--generate-notes)
           fi

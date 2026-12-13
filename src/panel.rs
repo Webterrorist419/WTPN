@@ -400,7 +400,7 @@ impl Panel {
         .await?;
         require(self.record(email).await?.is_null(), ERR)
     }
-    pub async fn subscription(&self, sub: &str) -> Result<String> {
+    pub async fn subscription(&self, sub: &str, format: subscriptions::Format) -> Result<String> {
         require(
             !sub.is_empty()
                 && sub
@@ -411,33 +411,7 @@ impl Panel {
         let options = self
             .call("POST", "/panel/api/setting/all", Value::Null)
             .await?;
-        require(truth(&options["subEnable"]), ERR)?;
-        let mut base = s(&options["subURI"])
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
-        if base.is_empty() {
-            let mut domain = s(&options["subDomain"]);
-            if domain.is_empty() {
-                domain = s(&self.server["host"]);
-            }
-            let https =
-                !s(&options["subKeyFile"]).is_empty() && !s(&options["subCertFile"]).is_empty();
-            let port = integer(&options["subPort"]);
-            let suffix = if port == 0 || port == if https { 443 } else { 80 } {
-                String::new()
-            } else {
-                format!(":{port}")
-            };
-            base = format!(
-                "{}://{domain}{suffix}/{}",
-                if https { "https" } else { "http" },
-                s(&options["subPath"]).trim_matches('/')
-            );
-        }
-        let url = format!("{}/{sub}", base.trim_end_matches('/'));
-        imports::validate(&url)?;
-        Ok(url)
+        format.url(&options, &self.server, sub)
     }
     pub async fn devices(&self, email: &str, device: Option<i64>) -> Result<Value> {
         require(

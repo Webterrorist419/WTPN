@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.2
+default_release=rust-v0.1.0-beta.3
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -126,7 +126,7 @@ apply_proxy(){
         if [[ -f $proxy ]]; then rm -- "$proxy" && reload_proxy || return 1; fi
         return 0
     fi
-    [[ ! -L $challenge && ! -L $secure && ! -L /etc/yadrenovpn-tls ]] || return 1
+    [[ ! -L $challenge && ! -L $secure && ! -L /etc/${prefix}-tls ]] || return 1
     install -d -m755 /etc/nginx/conf.d "$challenge" || return 1
     install -d -m700 "$secure" || return 1
     if [[ $tls_mode == pem ]]; then
@@ -149,7 +149,7 @@ apply_proxy(){
         cat > "$work/renew" <<UNIT
 $owner
 [Unit]
-Description=Renew YadrenoVPN certificate ($name)
+Description=Renew WTPN certificate ($name)
 After=network-online.target nginx.service
 [Service]
 Type=oneshot
@@ -161,7 +161,7 @@ UNIT
         cat > "$work/timer" <<UNIT
 $owner
 [Unit]
-Description=Renew YadrenoVPN certificate ($name)
+Description=Renew WTPN certificate ($name)
 [Timer]
 OnCalendar=daily
 RandomizedDelaySec=2h
@@ -179,18 +179,19 @@ UNIT
 # END native HTTPS helpers
 list_instances() {
     local name service
-    for service in /etc/systemd/system/yadrenovpn-*.service; do
+    for service in /etc/systemd/system/{wtpn,yadrenovpn}-*.service; do
         [[ -f $service && ! -L $service ]] || continue
-        name=${service##*/yadrenovpn-}
+        name=${service##*/}
+        name=${name#*-}
         name=${name%.service}
         printf '%-24s ' "$name"
-        systemctl is-active "yadrenovpn-$name.service" || :
+        systemctl is-active "${service##*/}" || :
     done
 }
 menu() {
     local choice action name source tmp lang admins token port host
     while true; do
-        printf '\nYadrenoVPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу  0) Выход\n'
+        printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу  0) Выход\n'
         read -rp 'Действие > ' choice || return 0
         case $choice in
             0) return 0 ;;
@@ -252,12 +253,26 @@ name=${2:-}
 source=${3:-}
 config=${4:-}
 [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || fail "Укажите имя экземпляра"
-root=/opt/yadrenovpn
+# Existing installations retain their service, user and snapshot names.
+prefix=wtpn
+account=wtpn-$name
+brand=WTPN
+if [[ -e /opt/yadrenovpn/$name || -e /etc/systemd/system/yadrenovpn-$name.service ]]; then
+    [[ ! -e /opt/wtpn/$name && ! -e /etc/systemd/system/wtpn-$name.service ]] || fail "Совпадают имена двух экземпляров"
+    prefix=yadrenovpn
+    account=yadreno-$name
+    brand=YadrenoVPN
+fi
+root=/opt/$prefix
 folder=$root/$name
-account=yadreno-$name
-unit=yadrenovpn-$name.service
+unit=$prefix-$name.service
 service=/etc/systemd/system/$unit
-archive=yadrenovpn-x86_64-unknown-linux-musl.tar.gz
+package=wtpn
+if [[ $source == rust-v0.1.0-beta.1 || $source == rust-v0.1.0-beta.2 ]] ||
+   [[ -d $source && ! -f $source/wtpn-x86_64-unknown-linux-musl.tar.gz && -f $source/yadrenovpn-x86_64-unknown-linux-musl.tar.gz ]]; then
+    package=yadrenovpn
+fi
+archive=$package-x86_64-unknown-linux-musl.tar.gz
 previous=$folder/rust-backups
 if [[ $action == upgrade ]]; then
     for extdir in "$folder/app/custom_extensions" "$folder/custom_extensions"; do
@@ -266,19 +281,19 @@ if [[ $action == upgrade ]]; then
         fi
     done
 fi
-owner="# Managed by YadrenoVPN local manager: $name"
-proxy=/etc/nginx/conf.d/yadrenovpn-$name.conf
-renew=/etc/systemd/system/yadrenovpn-cert-$name.service
-timer=/etc/systemd/system/yadrenovpn-cert-$name.timer
-secure=/etc/yadrenovpn-tls/$name
-challenge=/var/www/yadrenovpn-$name
+owner="# Managed by $brand local manager: $name"
+proxy=/etc/nginx/conf.d/$prefix-$name.conf
+renew=/etc/systemd/system/$prefix-cert-$name.service
+timer=/etc/systemd/system/$prefix-cert-$name.timer
+secure=/etc/$prefix-tls/$name
+challenge=/var/www/$prefix-$name
 tls_mode=external
 if [[ $action == web ]]; then tls_mode=${4:-external}; fi
 email=${5:-}
 consent=${6:-}
 pem=${5:-}
 pkey=${6:-}
-for file in "$root" "$folder" "$service" "$folder/app" "$folder/app/config.py" "$folder/app/web_runtime" "$folder/data" "$folder/data/vpn_bot.db" "$folder/instance.json" "$folder/web_runtime" "$folder/rust-config.json" "$folder/yadrenovpn" "$folder/yadrenovpn.new" "$previous" "$previous/LAST"; do
+for file in "$root" "$folder" "$service" "$folder/app" "$folder/app/config.py" "$folder/app/web_runtime" "$folder/data" "$folder/data/vpn_bot.db" "$folder/instance.json" "$folder/web_runtime" "$folder/rust-config.json" "$folder/$prefix" "$folder/$prefix.new" "$previous" "$previous/LAST"; do
     [[ ! -L $file ]] || fail "Символическая ссылка в пути установки"
 done
 exists=0
@@ -309,7 +324,7 @@ restore(){
     # Preserve the state being rolled back, including journal and WAL.
     local archived
     archived=$(mktemp -d "$previous/before-rollback-XXXXXXXX")
-    for item in data web_runtime rust-config.json yadrenovpn; do
+    for item in data web_runtime rust-config.json "$prefix"; do
         if [[ -e $folder/$item ]]; then mv -- "$folder/$item" "$archived/"; fi
         if [[ -e $saved/$item ]]; then cp -a -- "$saved/$item" "$folder/"; fi
     done
@@ -333,8 +348,8 @@ if [[ $action == rollback ]]; then
     exit 0
 fi
 if [[ $action == web || $action == web-off || $action == restore-db ]]; then
-    [[ -x $folder/yadrenovpn && -s $folder/rust-config.json ]] || fail "Требуется установленная версия на Rust"
-    cp -- "$folder/yadrenovpn" "$work/"
+    [[ -x $folder/$prefix && -s $folder/rust-config.json ]] || fail "Требуется установленная версия на Rust"
+    cp -- "$folder/$prefix" "$work/wtpn"
     if [[ $action == restore-db ]]; then
         [[ -s $source && -f $source && ! -L $source && ! -s $source-wal && ! -s $source-journal ]] || fail "Нужна отдельная копия базы SQLite без незавершённых транзакций"
         head -c 16 "$source" | grep -aq 'SQLite format 3' || fail "Ожидается файл SQLite"
@@ -347,13 +362,13 @@ if [[ $action == web || $action == web-off || $action == restore-db ]]; then
             new_origin=off
         fi
         tls_preflight
-        "$work/yadrenovpn" web-config "$folder/rust-config.json" "$work/config.json" "$new_origin"
+        "$work/wtpn" web-config "$folder/rust-config.json" "$work/config.json" "$new_origin"
     fi
 elif [[ -d $source ]]; then
     cp -- "$source/$archive" "$source/$archive.sha256" "$work/"
 else
     [[ $source =~ ^rust-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || fail "Укажите тег rust-vX.Y.Z или каталог с готовой сборкой"
-    url="https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/releases/download/$source"
+    url="https://github.com/Webterrorist419/WTPN/releases/download/$source"
     for filename in "$archive.sha256" "$archive"; do
         curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 "$url/$filename" -o "$work/$filename"
     done
@@ -364,10 +379,11 @@ if [[ $action == install || $action == upgrade ]]; then
     read -r hash filename < "$archive.sha256"
     [[ $hash =~ ^[[:xdigit:]]{64}$ && $filename == "$archive" ]] || fail "Неверный формат SHA-256"
     printf '%s  %s\n' "$hash" "$archive" | sha256sum -c -
-    tar -xzf "$archive" --no-same-owner --no-same-permissions yadrenovpn
-    [[ -f yadrenovpn && ! -L yadrenovpn ]]
-    chmod 755 yadrenovpn
-    ./yadrenovpn --version
+    tar -xzf "$archive" --no-same-owner --no-same-permissions "$package"
+    [[ -f $package && ! -L $package ]]
+    if [[ $package != wtpn ]]; then mv -- "$package" wtpn; fi
+    chmod 755 wtpn
+    ./wtpn --version
 )
 fi
 preserve_failed_install(){
@@ -385,7 +401,7 @@ preserve_failed_install(){
 }
 if [[ $action == install ]]; then
     [[ -d $root ]] || install -d -m711 "$root"
-    "$work/yadrenovpn" prepare-install "$config" "$work/config.json" "$root"
+    "$work/wtpn" prepare-install "$config" "$work/config.json" "$root"
     if id "$account" >/dev/null 2>&1; then fail "Системный пользователь уже существует"; fi
     useradd --system --user-group --home-dir "$folder" --no-create-home --shell /usr/sbin/nologin "$account"
     trap preserve_failed_install ERR
@@ -402,12 +418,12 @@ else
     systemctl is-enabled --quiet "$unit" && touch "$snapshot/enabled"
     if [[ ! -f $folder/rust-config.json ]]; then
         [[ -s $folder/app/config.py ]] || fail "Нет config.py"
-        "$work/yadrenovpn" import-config "$folder/app/config.py" "$work/config.json"
+        "$work/wtpn" import-config "$folder/app/config.py" "$work/config.json"
         cp -a "$folder/app/config.py" "$snapshot/config.py"
     fi
     systemctl stop "$unit"
     trap 'if [[ -e $snapshot/running ]]; then systemctl start "$unit"; fi' ERR
-    for item in data web_runtime rust-config.json yadrenovpn; do
+    for item in data web_runtime rust-config.json "$prefix"; do
         if [[ -e $folder/$item ]]; then cp -a -- "$folder/$item" "$snapshot/"; fi
     done
     [[ -s $snapshot/data/vpn_bot.db ]]
@@ -425,17 +441,17 @@ else
         install -m600 -o "$account" -g "$account" "$work/db" "$folder/data/vpn_bot.db"
     fi
 fi
-install -m755 "$work/yadrenovpn" "$folder/yadrenovpn.new"
-mv -f -- "$folder/yadrenovpn.new" "$folder/yadrenovpn"
+install -m755 "$work/wtpn" "$folder/$prefix.new"
+mv -f -- "$folder/$prefix.new" "$folder/$prefix"
 cd "$folder"
 mode=--check-installed
 if [[ $action == install || $action == web || $action == web-off ]]; then mode=--apply-web; fi
-check=$(runuser -u "$account" -- ./yadrenovpn "$mode")
+check=$(runuser -u "$account" -- "./$prefix" "$mode")
 port=${check##*port=}
 [[ $port =~ ^[0-9]+$ ]]
 cat > "$service" <<UNIT
 [Unit]
-Description=YadrenoVPN Rust ($name)
+Description=WTPN Rust ($name)
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -443,7 +459,7 @@ Type=simple
 User=$account
 Group=$account
 WorkingDirectory=$folder
-ExecStart=$folder/yadrenovpn
+ExecStart=$folder/$prefix
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=45
@@ -461,7 +477,7 @@ systemctl daemon-reload
 systemctl enable --now "$unit"
 for _ in {1..60}; do
     pid=$(systemctl show -p MainPID --value "$unit")
-    if [[ $pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe" || :) == "$folder/yadrenovpn" ]] &&
+    if [[ $pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe" || :) == "$folder/$prefix" ]] &&
         systemctl is-active --quiet "$unit" && curl --noproxy '*' -fs --max-time 1 "http://127.0.0.1:$port/health" | grep -q '"ready":true'; then
         sleep 1
         [[ $(systemctl show -p MainPID --value "$unit") == "$pid" ]] || continue
@@ -471,7 +487,7 @@ for _ in {1..60}; do
         fi
         trap - ERR
         if [[ $mode == --apply-web ]]; then
-            runuser -u "$account" -- ./yadrenovpn --publish-menu || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
+            runuser -u "$account" -- "./$prefix" --publish-menu || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
         fi
         printf 'Служба %s запущена. Порт %s\n' "$unit" "$port"
         exit 0

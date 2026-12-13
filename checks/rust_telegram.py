@@ -169,6 +169,15 @@ def run(executable, fixture):
             assert "admin_users" in admin and "admin_payments" in admin
             _, settings = screen(4, 1, "admin_bot_settings")
             assert "admin_pages" in settings
+            assert "Обычная" in settings["admin_sub_format"]["text"]
+            assert "✅" in screen(740, 1, "admin_sub_format")[1]["admin_sub_format:standard"]["text"]
+            for i in [741, 742]:
+                assert "✅" in screen(i, 1, "admin_sub_format:json")[1]["admin_sub_format:json"]["text"]
+            update(743, 2, "admin_sub_format:standard")
+            assert "JSON" in screen(744, 1, "admin_bot_settings")[1]["admin_sub_format"]["text"]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT value FROM settings WHERE key='subscription_format'").fetchone() == ("json",)
+            assert "✅" in screen(745, 1, "admin_sub_format:standard")[1]["admin_sub_format:standard"]["text"]
             assert "cmd_back_main" in screen(5, 2, "cmd_my_keys")[1]
             print("Telegram getMe, polling, /start, keyboard colors and admin isolation passed")
             assert "admin_cfg:open:0" in screen(260,1,"admin_cfg:list")[1]

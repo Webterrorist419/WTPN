@@ -150,7 +150,7 @@ async fn apply(app: &App, uid: i64, host: i64, sync: &Value) -> Result<()> {
         require(k["user_id"] == uid, "access_denied")?;
         let link = keys::connect(app, &k)
             .await?
-            .subscription(s(&k["sub_id"]))
+            .subscription(s(&k["sub_id"]), subscriptions::Format::Standard)
             .await?;
         let marker = s(&k["managed_token"]);
         tokens.insert(marker.to_owned());

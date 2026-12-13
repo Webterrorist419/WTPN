@@ -44,7 +44,14 @@ pub fn prepare(file: &Path, dest: &Path, root: &Path) -> Result<()> {
     validate(&cfg)?;
     let bot_id = cfg.bot_token.split_once(':').unwrap().0;
     let mut ports = std::collections::BTreeSet::<u16>::new();
-    if root.is_dir() {
+    let mut roots = vec![root];
+    if root == Path::new("/opt/wtpn") {
+        roots.push(Path::new("/opt/yadrenovpn"));
+    }
+    for root in roots
+        .into_iter()
+        .filter(|dir| dir.is_dir() && !dir.is_symlink())
+    {
         for entry in std::fs::read_dir(root)? {
             let dir = entry?;
             if !dir.file_type()?.is_dir() {

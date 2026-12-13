@@ -153,7 +153,8 @@ pub async fn read(app: &App, uid: i64, kid: i64, action: &str) -> Result<Value> 
     let panel = connect(app, &k).await?;
     match action {
         "access" => {
-            let url = panel.subscription(s(&k["sub_id"])).await?;
+            let format = db::run(&app.db, |c| subscriptions::Format::current(c)).await?;
+            let url = panel.subscription(s(&k["sub_id"]), format).await?;
             let mut result = json!({"subscription_id":kid,"url":url});
             if !app.origin.is_empty() {
                 result["client_import_url"] = json!(imports::link(app, &url)?);

@@ -1,11 +1,11 @@
 [package]
-name = "yadrenovpn"
-version = "0.1.0-beta.2"
+name = "wtpn"
+version = "0.1.0-beta.3"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "yadrenovpn"
+name = "wtpn"
 path = "src/main.rs"
 
 [dependencies]

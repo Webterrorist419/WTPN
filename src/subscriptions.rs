@@ -26,42 +26,92 @@ fn parse(raw: &str) -> Result<Url> {
     Ok(v)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Standard,
+    Json,
+}
+
+impl Format {
+    pub fn current(c: &Connection) -> Result<Self> {
+        Ok(if setting(c, "subscription_format")? == "json" {
+            Self::Json
+        } else {
+            Self::Standard
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Обычная",
+            Self::Json => "JSON",
+        }
+    }
+
+    // Prefer the public URI. Direct panel addresses also remain valid for import.
+    fn bases(self, options: &Value, server: &Value) -> Vec<String> {
+        let mut bases = vec![];
+        if !truth(&options["subEnable"])
+            || (self == Self::Json && !truth(&options["subJsonEnable"]))
+        {
+            return bases;
+        }
+        let (uri, path) = match self {
+            Self::Standard => ("subURI", "subPath"),
+            Self::Json => ("subJsonURI", "subJsonPath"),
+        };
+        let advertised = s(&options[uri]).trim().trim_end_matches('/');
+        if !advertised.is_empty() {
+            bases.push(advertised.to_owned());
+        }
+        let path = s(&options[path]).trim().trim_matches('/');
+        if self == Self::Json && path.is_empty() {
+            return bases;
+        }
+        let tls = !s(&options["subCertFile"]).is_empty() && !s(&options["subKeyFile"]).is_empty();
+        let proto = if tls { "https" } else { "http" };
+        let port = integer(&options["subPort"]);
+        let suffix = if port == 0 || port == if tls { 443 } else { 80 } {
+            String::new()
+        } else {
+            format!(":{port}")
+        };
+        for domain in [s(&options["subDomain"]), s(&server["host"])] {
+            if domain.is_empty() {
+                continue;
+            }
+            let host = if domain.contains(':') && !domain.starts_with('[') {
+                format!("[{domain}]")
+            } else {
+                domain.to_owned()
+            };
+            bases.push(
+                format!("{proto}://{host}{suffix}/{path}")
+                    .trim_end_matches('/')
+                    .to_owned(),
+            );
+        }
+        bases
+    }
+
+    pub fn url(self, options: &Value, server: &Value, sub: &str) -> Result<String> {
+        let bases = self.bases(options, server);
+        let base = bases.first().ok_or(Fault("panel_unavailable"))?;
+        let url = format!("{base}/{sub}");
+        parse(&url)?;
+        Ok(url)
+    }
+}
+
 // Submitted URLs only identify a configured panel. No connection is made to the supplied host.
 async fn matches(panel: &Panel, address: &Url, sub: &str) -> Result<bool> {
     let options = panel
         .call("POST", "/panel/api/setting/all", Value::Null)
         .await?;
-    if !truth(&options["subEnable"]) {
-        return Ok(false);
-    }
-    let mut bases = vec![];
-    let advertised = s(&options["subURI"]).trim().trim_end_matches('/');
-    if !advertised.is_empty() {
-        bases.push(format!("{advertised}/{sub}"))
-    }
-    let tls = !s(&options["subCertFile"]).is_empty() && !s(&options["subKeyFile"]).is_empty();
-    let proto = if tls { "https" } else { "http" };
-    let port = match integer(&options["subPort"]) {
-        0 if tls => 443,
-        0 => 80,
-        other => other,
-    };
-    let path = s(&options["subPath"]).trim_matches('/');
-    for domain in [s(&panel.server["host"]), s(&options["subDomain"])] {
-        if domain.is_empty() {
-            continue;
-        }
-        let host = if domain.contains(':') && !domain.starts_with('[') {
-            format!("[{domain}]")
-        } else {
-            domain.to_owned()
-        };
-        let base = format!("{proto}://{host}:{port}/{path}");
-        bases.push(format!("{}/{sub}", base.trim_end_matches('/')));
-    }
-    Ok(bases
-        .iter()
-        .any(|url| parse(url).as_ref().is_ok_and(|v| v == address)))
+    Ok([Format::Standard, Format::Json]
+        .into_iter()
+        .flat_map(|format| format.bases(&options, &panel.server))
+        .any(|base| parse(&format!("{base}/{sub}")).is_ok_and(|v| &v == address)))
 }
 struct Member {
     record: Value,
@@ -273,4 +323,40 @@ pub async fn import(app: &App, uid: i64, body: Value) -> Result<Value> {
         }
     }
     Ok(result)
+}
+
+#[test]
+fn subscription_formats_use_distinct_panel_endpoints() -> Result<()> {
+    let server = json!({"host":"2001:db8::1"});
+    let mut cfg = json!({"subEnable":true,"subURI":"https://vpn.test/plain/",
+        "subJsonEnable":"true","subJsonURI":"https://cdn.test/custom/",
+        "subJsonPath":"/private-json/","subPort":"8443","subKeyFile":"key","subCertFile":"cert"});
+    assert_eq!(
+        Format::Standard.url(&cfg, &server, "abc")?,
+        "https://vpn.test/plain/abc"
+    );
+    assert_eq!(
+        Format::Json.url(&cfg, &server, "abc")?,
+        "https://cdn.test/custom/abc"
+    );
+    cfg["subJsonURI"] = json!("");
+    assert_eq!(
+        Format::Json.url(&cfg, &server, "abc")?,
+        "https://[2001:db8::1]:8443/private-json/abc"
+    );
+    cfg["subDomain"] = json!("sub.test");
+    cfg["subPort"] = json!(443);
+    assert_eq!(
+        Format::Json.url(&cfg, &server, "abc")?,
+        "https://sub.test/private-json/abc"
+    );
+    cfg["subJsonPath"] = Value::Null;
+    assert!(Format::Json.url(&cfg, &server, "abc").is_err());
+    cfg["subJsonURI"] = json!("https://cdn.test/custom/");
+    cfg["subJsonEnable"] = json!(false);
+    assert!(Format::Json.url(&cfg, &server, "abc").is_err());
+    assert!(Format::Standard.url(&cfg, &server, "abc").is_ok());
+    cfg["subEnable"] = json!(false);
+    assert!(Format::Standard.url(&cfg, &server, "abc").is_err());
+    Ok(())
 }

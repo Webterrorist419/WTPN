@@ -196,7 +196,7 @@ async fn main() -> Result<()> {
         }
     }
     if args == ["--version"] {
-        println!("yadrenovpn {}", env!("CARGO_PKG_VERSION"));
+        println!("wtpn {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let cfg = config::read(Path::new("rust-config.json"))?;
@@ -224,7 +224,7 @@ async fn main() -> Result<()> {
         offline
             || args.is_empty()
             || matches!(args.as_slice(),[op] if matches!(op.as_str(),"--check"|"--check-installed"|"--apply-web"|"--publish-menu")),
-        "usage: yadrenovpn [--check|--offline|--version|import-config config.py rust-config.json]"
+        "usage: wtpn [--check|--offline|--version|import-config config.py rust-config.json]"
     );
     ensure!(
         offline || cfg.bot_token.contains(':') && !cfg.admin_ids.is_empty(),
