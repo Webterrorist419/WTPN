@@ -28,7 +28,7 @@ def session(base, user):
     return client
 
 
-def verify(work, base, secret):
+def verify(work, base, secret, payments):
     dbpath = work/"data/vpn_bot.db"
     with sqlite3.connect(dbpath) as c:
         for key,value in [("custom_extensions_enabled","1"),("stars_enabled","1"),("referral_enabled","1"),("referral_reward_type","balance")]:
@@ -91,6 +91,23 @@ def verify(work, base, secret):
     assert a.call("orders",{"quote_id":q["quote_id"]},idem="invoice")["payment_url"]==order["payment_url"]
     assert outgoing.empty()
     print("Mini App Stars invoice creation and link reuse passed")
+    q=a.call("quotes",{"purpose":"balance_topup","nominal_amount_minor":12500,"payment_type":"ext_qa"},idem="externalQuote")
+    payment=a.call("orders",{"quote_id":q["quote_id"]},idem="externalPayment")
+    assert payment["status"]=="pending" and payment["payment_url"]=="https://example.invalid/"+payment["order_id"]
+    def notify(key):
+        with urlopen(Request(payments+"/qa",payment["order_id"].encode(),{"X-Yadreno-Webhook-Secret":key}),timeout=10) as r:
+            return json.load(r)
+    try:
+        notify("invalid")
+        raise AssertionError("incorrect webhook key accepted")
+    except HTTPError as e:
+        assert e.code==403
+    assert a.call("orders/"+payment["order_id"])["status"]=="pending"
+    for _ in range(2):
+        assert notify(secret.hex())["status"]=="paid"
+    with sqlite3.connect(dbpath) as c:
+        assert c.execute("SELECT personal_balance FROM users WHERE telegram_id=11").fetchone()==(12500,)
+    print("Custom payment, rejected webhook key, independent order lookup and exactly one credit passed")
 
 
 def main():
@@ -103,9 +120,11 @@ def main():
         executable.chmod(0o755)
         secret=secrets.token_bytes(32)
         (folder/"webhook.key").write_bytes(secret)
+        (folder/"payment.key").write_text(secret.hex())
         (folder/"rust.json").write_text(json.dumps({"id":"qa","protocol":1,"version":"1",
              "sha256":hashlib.sha256(executable.read_bytes()).hexdigest(),"operations":["update"],"queries":["test"],
              "uploads":True,"commands":["test"],"callbacks":["more"],"webhooks":["delivery"],
+             "payment":{"label":"QA payments","currency":"RUB","topup":True,"webhook":True},
              "tasks":["task"],"events":{"key.expired":"expire"}}))
         (folder/"rust.json").chmod(0o644)
         with socket.socket() as sock:
@@ -116,6 +135,13 @@ def main():
             "database":"data/vpn_bot.db","telegram_api":[f"http://127.0.0.1:{fixture.server_port}"],
             "telegram_oauth":["https://oauth.telegram.org"],"web_origin":origin,"web_port":port}))
         threading.Thread(target=fixture.serve_forever,daemon=True).start()
+        subprocess.run([str(Path(sys.argv[1]).resolve()),"--check"],cwd=work,check=True)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            payment_port=sock.getsockname()[1]
+        with sqlite3.connect(work/"data/vpn_bot.db") as db:
+            for k,v in [("custom_extensions_enabled","1"),("custom_payment_webhooks_enabled","1"),("custom_payment_webhooks_host","127.0.0.1"),("custom_payment_webhooks_path_prefix","/custom-payment-webhook"),("custom_payment_webhooks_port",str(payment_port))]:
+                db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",(k,v))
         process=subprocess.Popen([str(Path(sys.argv[1]).resolve())],cwd=work)
         try:
             for _ in range(120):
@@ -126,7 +152,7 @@ def main():
                         break
                 except OSError:
                     time.sleep(.1)
-            verify(work,base,secret)
+            verify(work,base,secret,f"http://127.0.0.1:{payment_port}/custom-payment-webhook")
         finally:
             process.terminate()
             process.wait(timeout=15)

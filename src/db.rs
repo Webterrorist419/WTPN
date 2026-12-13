@@ -241,6 +241,7 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         "CREATE TABLE IF NOT EXISTS rust_traffic_offsets (
         key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
         sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0));
+        CREATE TEMP TABLE IF NOT EXISTS rust_providers(id TEXT PRIMARY KEY,label TEXT NOT NULL,currency TEXT NOT NULL,topup INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS rust_notices(
             id TEXT PRIMARY KEY,recipient INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             subject INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

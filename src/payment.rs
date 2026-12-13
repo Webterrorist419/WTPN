@@ -53,6 +53,7 @@ pub fn methods(c: &Connection, site: bool, topup: bool) -> Result<Vec<Value>> {
         }
         list.push(json!({"id":id,"presentation":if telegram{"telegram_invoice"}else if id=="demo"{"placeholder"}else{"link"}}))
     }
+    list.extend(provider::methods(c, topup)?);
     if !topup && api::balance_enabled(c)? {
         list.push(json!({"id":"balance","presentation":"balance"}));
     }
@@ -195,6 +196,7 @@ fn price(c: &Connection, uid: i64, body: &Value, source: &str) -> Result<Value> 
         "crypto" => "USDT".into(),
         "stripe" | "paypal" | "paytabs" | "nowpayments" => "USD".into(),
         "myfatoorah" => setting(c, "myfatoorah_currency")?,
+        external if external.starts_with("ext_") => provider::currency(c, &external[4..], &base)?,
         _ => "RUB".into(),
     };
     let payable = if method == "balance" {

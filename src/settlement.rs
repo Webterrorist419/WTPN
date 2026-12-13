@@ -13,6 +13,9 @@ pub fn validate(v: &Value) -> Result<Value> {
             && v["payment_type"] != "demo"
             && !s(&v["order_id"]).is_empty()
             && (v["payment_type"] == "balance"
+                || s(&v["payment_type"])
+                    .strip_prefix("ext_")
+                    .is_some_and(modules::name)
                 || payment::PROVIDERS
                     .iter()
                     .any(|(id, _)| v["payment_type"] == *id)),
@@ -41,6 +44,7 @@ pub fn validate(v: &Value) -> Result<Value> {
         require(
             v["bound_kind"] == v["payment_type"]
                 && (v["provider_id"] == v["payment_type"]
+                    || s(&v["payment_type"]).strip_prefix("ext_") == Some(s(&v["provider_id"]))
                     || v["provider_id"] == "telegram"
                         && matches!(s(&v["payment_type"]), "cards" | "stars"))
                 && (v["bound_purpose"].is_null() || v["bound_purpose"] == v["purpose"])

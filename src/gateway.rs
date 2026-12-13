@@ -407,6 +407,13 @@ pub async fn cancel(app: &App, uid: i64, v: &Value) -> Result<()> {
     };
     settlement::validate(v)?;
     let method = s(&v["payment_type"]);
+    if method.starts_with("ext_") {
+        if provider::verify(app, v, true).await? {
+            let id = s(&v["order_id"]).to_string();
+            db::run(&app.db, move |c| payment::confirmed(c, uid, &id)).await?;
+        }
+        return Ok(());
+    }
     if matches!(method, "stars" | "cards" | "crypto") {
         return Ok(());
     }
@@ -460,22 +467,35 @@ fn claim(c: &Connection, id: &str, method: &str) -> Result<()> {
 }
 
 pub async fn update(app: &App, uid: i64, v: &Value) -> Result<()> {
-    let k = config(app).await?;
+    let custom = s(&v["payment_type"]).starts_with("ext_");
+    let k = if custom {
+        Value::Null
+    } else {
+        config(app).await?
+    };
     let id = s(&v["order_id"]).to_string();
     if v["provider_payment_id"].is_null() {
         let order = id.clone();
         let method = s(&v["payment_type"]).to_owned();
         db::run(&app.db, move |c| claim(c, &order, &method)).await?;
-        let (ext, url) = create(app, v, &k).await?;
+        let (ext, url) = if custom {
+            provider::create(app, v).await?
+        } else {
+            create(app, v, &k).await?
+        };
         db::run(&app.db,move|c|{
             let tx=c.transaction()?;
-            require(tx.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url,purpose,charge_amount,charge_currency) SELECT order_id,payment_type,payment_type,?,?,purpose,charge_amount,charge_currency FROM payments WHERE order_id=? AND user_id=? AND status='pending'
+            require(tx.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url,purpose,charge_amount,charge_currency) SELECT order_id,CASE WHEN substr(payment_type,1,4)='ext_' THEN substr(payment_type,5) ELSE payment_type END,payment_type,?,?,purpose,charge_amount,charge_currency FROM payments WHERE order_id=? AND user_id=? AND status='pending'
                 ON CONFLICT(order_id) DO UPDATE SET payment_url=excluded.payment_url,provider_payment_id=excluded.provider_payment_id WHERE payment_provider_orders.provider_payment_id IS NULL AND payment_provider_orders.payment_type=excluded.payment_type",params![ext,url,id,uid])?==1,ERR)?;
             settlement::record(&tx,&id,"rust_invoice_create",json!({}))?;
             tx.commit()?;
             Ok(())
         }).await?;
-    } else if check(&app.http, v, &k).await? {
+    } else if if custom {
+        provider::verify(app, v, false).await?
+    } else {
+        check(&app.http, v, &k).await?
+    } {
         db::run(&app.db, move |c| payment::confirmed(c, uid, &id)).await?;
     }
     Ok(())

@@ -30,6 +30,7 @@ mod panel;
 mod payment;
 mod policy;
 mod profile;
+mod provider;
 mod publication;
 mod removal;
 mod rewards;
@@ -241,6 +242,7 @@ async fn main() -> Result<()> {
         instance::apply(&mut conn, &cfg, port)?;
     }
     let modules = modules::load()?;
+    provider::register(&conn, &modules)?;
     if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
         println!("schema=141 language={lang} port={port}");
@@ -280,6 +282,7 @@ async fn main() -> Result<()> {
         telegram::identify(&app)
             .await
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
+        provider::start(app.clone()).await?;
         tokio::spawn(telegram::listen(app.clone()));
         jobs::start(app.clone());
         if enabled {

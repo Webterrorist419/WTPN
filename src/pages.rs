@@ -467,7 +467,20 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         action.insert("btn_intent_methods".into(), format!("methods:{id}"));
     }
     let text = expand(s(&raw["text"]), &vars);
-    let buttons = editor::buttons(&raw);
+    let mut buttons = editor::buttons(&raw);
+    if view.starts_with("payment_method_select") {
+        for method in provider::methods(c, view == "payment_method_select_topup")? {
+            let code = s(&method["id"]);
+            let internal = format!("btn_intent_provider_{code}");
+            if let Some(callback) = action.remove(&internal) {
+                let button = format!("btn_intent_provider_{}", &code[4..]);
+                if !buttons.iter().any(|b| b["id"] == button) {
+                    buttons.push(json!({"id":button,"label":method["label"],"row":50,"color":"primary","action_type":"system"}));
+                }
+                action.insert(button, callback);
+            }
+        }
+    }
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();
     for x in buttons {
         let id = s(&x["id"]);
