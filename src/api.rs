@@ -227,7 +227,6 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
                 json!({"api_version":1,"auth":auth::settings(c,&state.cfg)?,"modules":modules::available(c,&state)?,"features":{"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
             },
             ["ui","settings"]=>ui_settings(c,&state)?,
-            ["admin","ui","preview"]=>bail!(Fault("access_denied")),
             ["auth","settings"]=>auth::settings(c,&state.cfg)?,
             ["auth","session"]=>json!({"account_id":id,"telegram_id":u["telegram_id"],"source":u["source"],"expires_at":u["expires_at"]}),
             ["me"]=>{

@@ -13,7 +13,6 @@ mod controls;
 mod coupons;
 mod customize;
 mod db;
-mod editor;
 mod finance;
 mod gateway;
 mod identity;

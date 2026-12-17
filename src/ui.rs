@@ -13,7 +13,6 @@ pub struct Ui {
     index: Bytes,
     frame: Bytes,
     frame_path: String,
-    preview: Bytes,
     base: String,
     pub platform: String,
     pub etag: String,
@@ -164,8 +163,6 @@ impl Ui {
         let index = html("index.html", &descriptor);
         descriptor["mode"] = json!("live");
         let frame = html("frame.html", &descriptor);
-        descriptor["mode"] = json!("preview");
-        let preview = html("frame.html", &descriptor);
         let paths = |prefix: &str| {
             json!(
                 assets
@@ -199,7 +196,6 @@ impl Ui {
             frame,
             frame_path,
             base,
-            preview,
             platform,
             etag: format!("\"{}\"", digest(publication::canonical(&signed))),
             worker,
@@ -209,7 +205,6 @@ impl Ui {
     }
     pub fn serve(&self, path: &str) -> Option<Response> {
         let relative = path.strip_prefix(&self.base);
-        let preview = relative == Some("preview.html");
         let order = path
             .strip_prefix("/orders/")
             .is_some_and(|v| !v.is_empty() && !v.contains('/'));
@@ -217,17 +212,12 @@ impl Ui {
             || order
             || relative == Some("index.html")
             || path == self.frame_path
-            || preview
         {
-            let (scripts, scope, content) = if path == self.frame_path || preview {
+            let (scripts, scope, content) = if path == self.frame_path {
                 (
                     "",
                     "'none'; frame-src 'none'; worker-src 'none'; sandbox allow-scripts allow-forms",
-                    if preview {
-                        self.preview.clone()
-                    } else {
-                        self.frame.clone()
-                    },
+                    self.frame.clone(),
                 )
             } else {
                 (
@@ -292,6 +282,21 @@ fn signed_pages() -> Result<()> {
     let ui = Ui::load(&dir, "ar")?;
     let html = std::str::from_utf8(&ui.index)?;
     assert!(html.contains("dir=\"rtl\"") && !html.contains("__YADRENO"));
+    assert!(ui.serve(&format!("{}preview.html", ui.base)).is_none());
+    assert!(ui.serve(&ui.frame_path).is_some());
+    for (name, data) in &ui.assets {
+        if name.ends_with(".js") || name.ends_with(".css") {
+            let code = std::str::from_utf8(data)?;
+            for retired in [
+                "/admin/ui/editor",
+                "/admin/ui/preview",
+                "yadreno.preview",
+                "admin-editor",
+            ] {
+                assert!(!code.contains(retired), "{name} still includes {retired}");
+            }
+        }
+    }
     assert_eq!(Ui::load(&dir, "ar")?.manifest, ui.manifest);
     std::fs::remove_dir_all(dir)?;
     Ok(())

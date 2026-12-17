@@ -97,6 +97,9 @@ def exercise(base, database):
     new = a.call("auth/register", {**credentials, "confirm_password": pw, "accept_terms": True})
     uid = new["account_id"]
     assert a.call("me")["account_id"] == uid
+    for path in ["admin/ui/preview", "admin/ui/editor/state"]:
+        assert a.call(path, expected=404)["code"] == "route_not_found"
+    assert "/api/v1/admin/ui/preview" not in a.call("openapi.json")["paths"]
     a.call("auth/logout", {}, expected=403, custom={"X-CSRF-Token": "bad"})
     a.call("auth/logout", {})
     a.call("auth/login", {**credentials, "password": "no"}, expected=401)

@@ -218,12 +218,9 @@ def run(executable, fixture):
             assert "admin_cleanup:open" in screen(759, 1, "admin_cfg:open:5")[1]
             assert "admin_bot_settings" in screen(760, 1, "admin_flag:1")[1]
             assert "admin_flag:1" in screen(761, 1, "admin_flag:1")[1]
-            assert "admin_pages" in screen(762, 1, "admin_appearance")[1]
-            listed = screen(763, 1, "admin_pages")[1]
-            assert "admin_pages:8" in listed
-            assert "Доступ заблокирован" in [v["text"] for v in listed.values()]
-            assert "access_blocked" not in str(listed)
-            assert "admin_pages:0" in screen(764, 1, "admin_pages:8")[1]
+            appearance = screen(762, 1, "admin_appearance")[1]
+            assert "admin_pages" not in appearance and "Редактор страниц" not in str(appearance)
+            assert "admin_cfg:open:10" in appearance
             assert "Обычная" in settings["admin_sub_format"]["text"]
             assert "✅" in screen(740, 1, "admin_sub_format")[1]["admin_sub_format:standard"]["text"]
             for i in [741, 742]:
@@ -306,23 +303,13 @@ def run(executable, fixture):
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                 db.execute("UPDATE users SET is_bot_blocked=0 WHERE telegram_id=2")
             print("Directory filters, broadcast preview, confirmation and blocked recipient exclusion passed")
-            _, page_buttons = screen(209,1,"admin_page:main")
-            item = next(k for k,v in page_buttons.items() if k.startswith("admin_ed:button:") and "Подписка" in v["text"])
-            _, editing = screen(210,1,item)
-            rename = next(k for k in editing if k.startswith("admin_ed:name:"))
-            screen(211,1,rename)
-            incoming.put({"update_id":212,"message":{"message_id":212,"from":{"id":1},
-                         "chat":{"id":1,"type":"private"},"text":"Мои тестовые подписки"}})
-            assert outgoing.get(timeout=10)[1]["chat_id"] == 1
-            _, modified = screen(213,2,"/start")
-            assert modified["cmd_my_keys"]["text"] == "Мои тестовые подписки"
-            assert modified["cmd_buy"] == main["cmd_buy"]
-            _, saved = screen(214,1,"admin_page:main")
-            question = next(k for k in saved if k.startswith("admin_ed:confirm:"))
-            _, pending = screen(215,1,question)
-            screen(216,1,next(k for k in pending if k.startswith("admin_ed:reset:")))
+            # Old Telegram messages can still send callbacks after an upgrade.
+            for i, stale in enumerate(["admin_pages", "admin_page:main", "admin_ed:new", "admin_ed:create"]):
+                text, actions = screen(209+i,1,stale)
+                assert not any(key.startswith(("admin_page", "admin_ed:")) for key in actions)
+                assert "недоступно" in text.lower(), text
             assert screen(217,2,"/start")[1]["cmd_my_keys"] == main["cmd_my_keys"]
-            print("Page editor, selective override and confirmed restore passed")
+            print("Retired editor actions rejected and user menu preserved")
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
                     auth = Path(os.environ["QA_XUI_TOKEN_FILE"]).read_text().split(":", 1)[1].strip()

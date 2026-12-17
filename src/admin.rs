@@ -241,9 +241,6 @@ pub async fn handle(
     if action == "admin_k" {
         return admin_keys::handle(app, chat, &args, message, &previous).await;
     }
-    if matches!(action, "admin_page" | "admin_pages" | "admin_ed") {
-        return editor::handle(app, chat, command, message, &previous).await;
-    }
     if matches!(action, "admin_field" | "admin_store") {
         return catalog_admin::edit(app, chat, &args, message, &previous).await;
     }

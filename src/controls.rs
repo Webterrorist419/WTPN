@@ -176,9 +176,6 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
         _ => bail!(Fault(BAD)),
     };
     let mut kb = vec![];
-    if tab == "admin_appearance" {
-        kb.push(vec![btn("📝 Редактор страниц", "admin_pages")]);
-    }
     for &(id, label) in flags {
         let mark = if setting(c, admin::FLAGS[id])? == "1" {
             "🟢"

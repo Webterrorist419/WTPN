@@ -2,6 +2,25 @@ use crate::*;
 use std::collections::BTreeMap;
 use telegram::{btn, page};
 
+// Existing installations may have per-button overrides in SQLite.
+fn page_buttons(row: &Value) -> Vec<Value> {
+    let mut layout =
+        serde_json::from_str::<Vec<Value>>(s(&row["buttons_default"])).unwrap_or_default();
+    let edits = serde_json::from_str::<Vec<Value>>(s(&row["buttons_custom"])).unwrap_or_default();
+    for item in edits {
+        if s(&item["id"]).is_empty() {
+            continue;
+        }
+        if let Some(default) = layout.iter_mut().find(|d| d["id"] == item["id"]) {
+            *default = item
+        } else {
+            layout.push(item)
+        }
+    }
+    layout.sort_by_key(|v| (n(&v["row"]), n(&v["col"])));
+    layout
+}
+
 fn expand(text: &str, values: &BTreeMap<String, String>) -> String {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"%([\pL\d_().=:-]+)%").unwrap());
@@ -470,7 +489,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         action.insert("btn_intent_methods".into(), format!("methods:{id}"));
     }
     let text = expand(s(&raw["text"]), &vars);
-    let mut buttons = editor::buttons(&raw);
+    let mut buttons = page_buttons(&raw);
     if view.starts_with("payment_method_select") {
         for method in provider::methods(c, view == "payment_method_select_topup")? {
             let code = s(&method["id"]);
@@ -615,4 +634,17 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         result["media"] = json!({"kind":raw["kind"],"file":raw["media"]});
     }
     Ok(result)
+}
+
+#[test]
+fn existing_button_overrides_still_render() {
+    let row = json!({
+        "buttons_default":json!([{"id":"a","label":"A","row":1},{"id":"b","label":"B","row":2}]).to_string(),
+        "buttons_custom":json!([{"id":"a","label":"Saved","row":1},{"id":"c","label":"Added","row":3}]).to_string()
+    });
+    let buttons = page_buttons(&row);
+    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons[0]["label"], "Saved");
+    assert_eq!(buttons[1]["label"], "B");
+    assert_eq!(buttons[2]["label"], "Added");
 }
