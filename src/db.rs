@@ -62,7 +62,7 @@ pub fn seed(lang: &str, admin: bool) -> Result<Value> {
     };
     Ok(serde_json::from_str(text)?)
 }
-fn buttons(v: &mut Value, lang: &str) {
+fn buttons(v: &mut Value, lang: &str, texts: &Value, restyle: bool) {
     let role = match s(&v["id"]) {
         "btn_my_keys" | "btn_profile_my_keys" => "subscriptions",
         "btn_buy_key" | "btn_profile_buy" => "buy",
@@ -76,21 +76,29 @@ fn buttons(v: &mut Value, lang: &str) {
         },
         _ => return,
     };
-    v["color"] = json!(if role == "green" {
-        "success"
-    } else {
-        "primary"
-    });
-    if lang == "ru" {
-        if role == "subscriptions" {
-            v["label"] = json!("🔑 Подписки")
-        }
-        if role == "buy" {
-            v["label"] = json!(s(&v["label"]).replace("Купить ключ", "Купить подписку"))
-        }
+    if restyle {
+        v["color"] = json!(if role == "green" {
+            "success"
+        } else {
+            "primary"
+        });
+    }
+    if role == "subscriptions"
+        && (v["label"] == texts["legacy.subscription_label"]
+            || v["label"] == "🔑 Мои ключи"
+            || v["label"] == "🔑 My keys")
+    {
+        v["label"] = texts["page.main.button.btn_my_keys"].clone();
+    } else if role == "buy"
+        && v["label"] == texts["legacy.buy_label"]
+        && texts["page.main.button.btn_buy_key"].is_string()
+    {
+        v["label"] = texts["page.main.button.btn_buy_key"].clone();
+    } else if lang == "ru" && role == "buy" {
+        v["label"] = json!(s(&v["label"]).replace("Купить ключ", "Купить подписку"))
     }
 }
-fn localize(c: &Connection, new: bool) -> Result<()> {
+fn localize(c: &Connection, new: bool, restyle: bool) -> Result<()> {
     let lang = setting(c, "installation_language")?;
     let texts = seed(&lang, false)?;
     if new {
@@ -129,13 +137,19 @@ fn localize(c: &Connection, new: bool) -> Result<()> {
             set(c, "account_name_pool", &json!(names).to_string())?;
         }
     }
+    c.execute(
+        "UPDATE user_ui_texts SET text_default=? WHERE text_key='command.mykeys'",
+        [s(&texts["ui.command.mykeys"])],
+    )?;
     for page in rows(
         c,
         "SELECT page_key,buttons_default,buttons_custom FROM pages",
         [],
     )? {
         let key = s(&page["page_key"]);
-        if new && let Some(text) = texts[format!("page.{key}.text")].as_str() {
+        if (new || key == "my_keys_empty")
+            && let Some(text) = texts[format!("page.{key}.text")].as_str()
+        {
             c.execute(
                 "UPDATE pages SET text_default=? WHERE page_key=?",
                 [text, key],
@@ -153,7 +167,7 @@ fn localize(c: &Connection, new: bool) -> Result<()> {
                 {
                     btn["label"] = json!(label);
                 }
-                buttons(btn, &lang);
+                buttons(btn, &lang, &texts, restyle);
             }
             if list != before {
                 c.execute(
@@ -219,7 +233,8 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         }
         for v in version + 1..=141 {
             if v == 138 {
-                localize(&tx, new)?;
+                localize(&tx, new, true)?;
+                set(&tx, "rust_subscription_labels", "1")?;
             } else {
                 tx.execute_batch(match v {
                     135 => include_str!("sql/135.sql"),
@@ -234,6 +249,13 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
             tx.execute("UPDATE schema_version SET version=?", [v])?;
         }
         check(&tx)?;
+        tx.commit()?;
+    }
+    // beta.4 already uses schema 141. Preserve custom labels, layout and colours.
+    if version >= 138 && setting(&c, "rust_subscription_labels")? != "1" {
+        let tx = c.transaction()?;
+        localize(&tx, false, false)?;
+        set(&tx, "rust_subscription_labels", "1")?;
         tx.commit()?;
     }
     c.execute_batch("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-8192;PRAGMA temp_store=MEMORY")?;
@@ -337,6 +359,27 @@ mod tests {
                 83
             );
             assert!(seed(l, true)?.is_object());
+            let labels = seed(l, false)?;
+            let title = s(&labels["page.main.button.btn_my_keys"]);
+            assert!(!title.is_empty() && title.contains(s(&labels["ui.command.mykeys"])));
+            let mut old = json!({"id":"btn_my_keys","label":labels["legacy.subscription_label"],"color":"danger"});
+            buttons(&mut old, l, &labels, false);
+            assert_eq!(old["label"], title);
+            assert_eq!(old["color"], "danger");
+            old["label"] = json!("My custom name");
+            buttons(&mut old, l, &labels, false);
+            assert_eq!(old["label"], "My custom name");
+            for k in [
+                "addon.pay",
+                "addon.topup",
+                "addon.device",
+                "addon.gb",
+                "addon.remove",
+                "addon.pending",
+                "page.key_devices.button.btn_key_devices_back",
+            ] {
+                assert!(!s(&labels[k]).is_empty(), "{l}: {k}");
+            }
             let uid = user(&c, &json!({"id":100,"first_name":"test"}), "")?;
             assert_eq!(uid, user(&c, &json!({"id":100}), "")?);
             check(&c)?;

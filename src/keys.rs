@@ -24,7 +24,25 @@ pub fn validate_idem(v: &str) -> Result<()> {
         "invalid_request",
     )
 }
+pub fn pending_purchase(c: &Connection, uid: i64) -> Result<String> {
+    Ok(s(&one(c,"SELECT order_id FROM payments WHERE user_id=? AND purpose='key_purchase' AND status='pending' ORDER BY id DESC LIMIT 1",[uid])?["order_id"]).to_owned())
+}
+pub fn available(c: &Connection, uid: i64) -> Result<bool> {
+    Ok(
+        one(c, "SELECT id FROM vpn_keys WHERE user_id=? LIMIT 1", [uid])?.is_null()
+            && pending_purchase(c, uid)?.is_empty(),
+    )
+}
 pub fn draft(c: &Connection, uid: i64, tariff: &Value) -> Result<i64> {
+    require(available(c, uid)?, "action_unavailable")?;
+    issue(c, uid, tariff)
+}
+// Only fulfillment can consume the pending purchase reserved by payment::create.
+pub(crate) fn issue(c: &Connection, uid: i64, tariff: &Value) -> Result<i64> {
+    require(
+        one(c, "SELECT id FROM vpn_keys WHERE user_id=? LIMIT 1", [uid])?.is_null(),
+        "action_unavailable",
+    )?;
     let value = tariff["duration_value"]
         .as_i64()
         .unwrap_or(n(&tariff["duration_days"]));
@@ -149,6 +167,15 @@ pub async fn read(app: &App, uid: i64, kid: i64, action: &str) -> Result<Value> 
             let _ = panel.refresh(app, &k).await;
         }
         return db::run(&app.db, move |c| api::summary(c, uid, kid)).await;
+    }
+    if action == "devices" {
+        require(
+            db::run(&app.db, move |c| {
+                Ok(api::summary(c, uid, kid)?["devices_available"] == true)
+            })
+            .await?,
+            "action_unavailable",
+        )?;
     }
     let panel = connect(app, &k).await?;
     match action {

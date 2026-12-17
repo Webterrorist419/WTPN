@@ -419,6 +419,12 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     let mut view = if command.starts_with("admin_") {
         require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?
+    } else if command.starts_with("extra:")
+        || command.starts_with("charge:")
+        || command.starts_with("device:")
+        || command.starts_with("unlink:")
+    {
+        addons::handle(app, uid, chat, &command, previous, idem).await?
     } else {
         user_action(app, uid, chat, &command, message, idem).await?
     };
@@ -439,6 +445,28 @@ async fn user_action(
     message: &Value,
     idem: String,
 ) -> Result<Value> {
+    let redirect;
+    let cmd = if matches!(cmd, "cmd_my_keys" | "cmd_buy" | "page:my_keys") {
+        let (keys, order) = db::run(&app.db, move |c| {
+            Ok((
+                rows(c, "SELECT id FROM vpn_keys WHERE user_id=? LIMIT 2", [uid])?,
+                keys::pending_purchase(c, uid)?,
+            ))
+        })
+        .await?;
+        if keys.len() == 1 {
+            redirect = format!("key:{}", keys[0]["id"]);
+            &redirect
+        } else if !keys.is_empty() {
+            "cmd_my_keys"
+        } else if !order.is_empty() {
+            return checkout(app, uid, chat, &order, "read").await;
+        } else {
+            cmd
+        }
+    } else {
+        cmd
+    };
     let parts = cmd.split(':').collect::<Vec<_>>();
     let arg = |idx: usize| {
         parts
@@ -522,15 +550,7 @@ async fn user_action(
                 "key_details"
             }
         }
-        ["key", _] => {
-            ctx["summary"] = keys::read(app, uid, key, "summary").await?;
-            if ctx["summary"]["access_status"] == "ready" {
-                ctx["access"] = keys::read(app, uid, key, "access")
-                    .await
-                    .unwrap_or_default();
-            }
-            "key_details"
-        }
+        ["key", _] => return key_card(app, uid, key).await,
         ["rename", _] => {
             remember(app, chat, json!({"next":format!("name:{key}")})).await;
             "key_rename_prompt"
@@ -552,10 +572,7 @@ async fn user_action(
             keys::mutate(app, uid, key, "delete", json!({}), idem).await?;
             "my_keys_key_deleted"
         }
-        ["devices", _] | ["device", _, _] => {
-            if parts[0] == "device" {
-                keys::mutate(app, uid, key, "device", json!({"device":sid}), idem).await?;
-            }
+        ["devices", _] => {
             ctx["devices"] = keys::read(app, uid, key, "devices").await?["devices"].clone();
             "key_devices"
         }
@@ -723,4 +740,15 @@ pub async fn render(app: &App, uid: i64, screen: &str, ctx: Value) -> Result<Val
         pages::render(c, &runtime, uid, &screen, &ctx)
     })
     .await
+}
+
+pub async fn key_card(app: &App, uid: i64, key: i64) -> Result<Value> {
+    let mut ctx = json!({"kid":key});
+    ctx["summary"] = keys::read(app, uid, key, "summary").await?;
+    if ctx["summary"]["access_status"] == "ready" {
+        ctx["access"] = keys::read(app, uid, key, "access")
+            .await
+            .unwrap_or_default();
+    }
+    render(app, uid, "key_details", ctx).await
 }

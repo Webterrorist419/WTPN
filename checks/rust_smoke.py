@@ -169,10 +169,11 @@ def exercise(base, database):
                              {"Authorization": "Bearer " + auth, "Content-Type": "application/json"})) as r:
             assert json.load(r)["success"]
         url = current.rsplit("/", 1)[0] + "/" + sub
-        attached = a.call("subscription-imports", {"url": url})
+        assert a.call("subscription-imports", {"url": url}, expected=409)["code"] == "action_unavailable"
+        attached = b.call("subscription-imports", {"url": url})
         assert attached == {"state": "completed", "key_ids": [2], "groups": []}, attached
-        assert a.call("subscription-imports", {"url": url}) == attached
-        assert a.call("subscriptions/2/access")["url"] == url
+        assert b.call("subscription-imports", {"url": url}) == attached
+        assert b.call("subscriptions/2/access")["url"] == url
         with sqlite3.connect(database) as db:
             name, limit = db.execute("SELECT panel_email, traffic_limit FROM vpn_keys WHERE id=2").fetchone()
             assert name.startswith("site_") and limit == 1073741824
@@ -180,7 +181,8 @@ def exercise(base, database):
         with sqlite3.connect(database) as db:
             db.execute("INSERT INTO tariff_groups(id,name,subscription_parent_group_id) VALUES(2,'addon',1)")
             db.execute("INSERT INTO tariffs(id,name,duration_days,group_id) VALUES(3,'extra',7,2)")
-            db.execute("UPDATE vpn_keys SET tariff_id=3 WHERE id=2")
+            # Recreate a pre-upgrade account with two keys to test legacy management.
+            db.execute("UPDATE vpn_keys SET tariff_id=3,user_id=(SELECT user_id FROM vpn_keys WHERE id=1) WHERE id=2")
         assert [x["id"] for x in a.call("subscriptions/2/host-candidates")["hosts"]] == [1]
         b.call("subscriptions/2/host", {"host_id": 1}, idem="bind", expected=404)
         bind = a.call("subscriptions/2/host", {"host_id": 1}, idem="bind")
@@ -220,10 +222,24 @@ def main():
                     a = exercise(base, Path(work, "data/vpn_bot.db"))
                 else:
                     assert a.call("subscriptions/1")["name"] == "phone"
-                    print("Restart preserved account, session and subscription")
+                    with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                        default,custom=db.execute("SELECT buttons_default,buttons_custom FROM pages WHERE page_key='main'").fetchone()
+                        def label(raw):
+                            return next(b["label"] for b in json.loads(raw) if b["id"]=="btn_my_keys")
+                        assert label(default)=="🔑 Подписка" and label(custom)=="Test custom"
+                    print("Restart preserved account, session, subscription and custom labels while upgrading defaults")
             finally:
                 process.terminate()
                 process.wait(timeout=15)
+            if not attempt:
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    db.execute("DELETE FROM settings WHERE key='rust_subscription_labels'")
+                    raw=json.loads(db.execute("SELECT buttons_default FROM pages WHERE page_key='main'").fetchone()[0])
+                    item=next(b for b in raw if b["id"]=="btn_my_keys")
+                    item["label"]="🔑 Подписки"
+                    original=json.dumps(raw)
+                    item["label"]="Test custom"
+                    db.execute("UPDATE pages SET buttons_default=?,buttons_custom=? WHERE page_key='main'",(original,json.dumps(raw)))
 
 
 if __name__ == "__main__":

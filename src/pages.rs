@@ -484,10 +484,20 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             }
         }
     }
+    let count = n(&one(
+        c,
+        "SELECT count(*) AS total FROM vpn_keys WHERE user_id=?",
+        [uid],
+    )?["total"]);
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();
     for x in buttons {
         let id = s(&x["id"]);
-        if x["is_hidden"] == true {
+        if x["is_hidden"] == true
+            || (count > 0
+                && (matches!(id, "btn_buy_key" | "btn_profile_buy" | "btn_trial")
+                    || matches!(s(&x["action_value"]), "cmd_buy" | "cmd_trial")))
+            || (count == 1 && view == "key_details" && id == "btn_my_keys")
+        {
             continue;
         }
         let mut group = vec![];
@@ -509,7 +519,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             "btn_key_device_items" => {
                 for d in ctx["devices"].as_array().into_iter().flatten() {
                     add(
-                        &label.replace("%item_name%", s(&d["device_model"])),
+                        &label.replace("%item_name%", &addons::device_name(d)),
                         &format!("device:{kid}:{}", s(&d["id"])),
                     );
                 }
@@ -587,6 +597,16 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         }
     }
     let mut kb: Vec<_> = keyboard.into_values().collect();
+    if view == "key_details" {
+        let offset = kb
+            .iter()
+            .position(|row| {
+                row.iter()
+                    .any(|b| matches!(s(&b["callback_data"]), "cmd_back_main" | "cmd_my_keys"))
+            })
+            .unwrap_or(kb.len());
+        kb.splice(offset..offset, addons::buttons(c, &app.seed, uid, kid)?);
+    }
     if view == "main" && app.cfg.admin_ids.contains(&chat) {
         kb.push(vec![btn("⚙️ Админ-панель", "admin_panel")]);
     }

@@ -314,7 +314,11 @@ fn ui_settings(c: &Connection, app: &App) -> Result<Value> {
     )
 }
 pub fn balance_enabled(c: &Connection) -> Result<bool> {
-    Ok(setting(c, "referral_enabled")? == "1" && setting(c, "referral_reward_type")? == "balance")
+    let (device, traffic, _) = addons::prices(c, &setting(c, "base_currency")?)?;
+    Ok(device > 0
+        || traffic > 0
+        || (setting(c, "referral_enabled")? == "1"
+            && setting(c, "referral_reward_type")? == "balance"))
 }
 fn referrals(c: &Connection, id: i64, origin: &str) -> Result<Value> {
     if setting(c, "referral_enabled")? != "1" {
@@ -375,7 +379,9 @@ pub fn offers(c: &Connection, uid: i64) -> Result<Vec<Value>> {
             "SELECT legacy_global_block FROM trial_activations WHERE user_id=? AND (legacy_global_block=1 OR ?='once_per_user' OR group_id=?) ORDER BY legacy_global_block DESC LIMIT 1",
             params![uid, scope, n(&offer["group_id"])],
         )?;
-        let reason = if offer["group_id"].is_null() {
+        let reason = if !keys::available(c, uid)? {
+            Some("action_unavailable")
+        } else if offer["group_id"].is_null() {
             Some("tariff_unavailable")
         } else if !offer["system_type"].is_null() {
             Some("system_tariff_forbidden")
@@ -524,6 +530,11 @@ pub fn catalog(c: &Connection, id: i64, key: i64, site: bool) -> Result<Value> {
         "SELECT id,name,description,group_id,duration_days,coalesce(duration_value,duration_days) AS duration_value,duration_unit,CASE WHEN duration_unit='hour' THEN 'first_use' ELSE activation_mode END AS activation_mode,traffic_limit_gb,max_ips,sale_currency,sale_price_minor,price_minor AS nominal_amount_minor FROM tariffs WHERE system_type IS NULL AND is_deleted=0 AND is_active=1 AND is_visible=1 AND (?=0 OR group_id=?) ORDER BY display_order,id",
         [group, group],
     )?;
+    if key == 0 && !keys::available(c, id)? {
+        items.clear();
+    } else if key > 0 {
+        items.retain(|t| t["activation_mode"] != "first_use");
+    }
     for t in &mut items {
         t["base_currency"] = setting(c, "base_currency")?.into();
         t["payable_amount_minor"] = json!(payment::discounted(

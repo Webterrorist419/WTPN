@@ -94,6 +94,10 @@ fn merge(c: &Connection, src: i64, dst: i64) -> Result<()> {
         !old.is_null() && !target.is_null() && src != dst,
         "link_conflict",
     )?;
+    require(
+        keys::available(c, src)? || keys::available(c, dst)?,
+        "link_conflict",
+    )?;
     let ver = n(&one(
         c,
         "SELECT max(version) AS version FROM account_credentials WHERE user_id IN (?,?)",

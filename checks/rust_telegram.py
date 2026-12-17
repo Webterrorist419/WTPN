@@ -24,7 +24,26 @@ class Telegram(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def panel(self, result):
+        body = json.dumps({"success": True, "obj": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_DELETE(self):
+        assert self.path == "/qa/panel/api/clients/hwids/phone/17"
+        self.server.devices.clear()
+        self.panel(True)
+
+    def do_GET(self):
+        self.panel({})
+
     def do_POST(self):
+        if self.path.startswith("/qa/"):
+            self.panel(self.server.devices if self.path.endswith("/hwids/phone") else {})
+            return
         method = self.path.rsplit("/", 1)[-1]
         data = self.rfile.read(int(self.headers["Content-Length"]))
         args = json.loads(data) if "application/json" in self.headers["Content-Type"] else {}
@@ -161,6 +180,7 @@ def run(executable, fixture):
                 except OSError:
                     time.sleep(.1)
             _, main = screen(1, 2, "/start")
+            assert main["cmd_my_keys"]["text"] == "🔑 Подписка"
             assert main["cmd_my_keys"]["style"] == "primary"
             assert main["cmd_buy"]["style"] == "primary"
             assert "admin_panel" not in main
@@ -181,7 +201,7 @@ def run(executable, fixture):
             assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]
             fields, switches = {22}, set()
             for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_appearance",
-                                         "admin_cleanup:open","admin_ref_options","admin_coupons_auto"]):
+                                         "admin_cleanup:open","admin_ref_options","admin_coupons_auto","admin_addons"]):
                 if i < 5:
                     assert section in settings
                 _, actions = screen(751+i, 1, section)
@@ -192,14 +212,17 @@ def run(executable, fixture):
                         fields.add(int(target.split(":")[-1]))
                     if target.startswith("admin_flag:"):
                         switches.add(int(target.split(":")[-1]))
-            assert fields == set(range(30)), fields
+            assert fields == set(range(33)), fields
             assert switches == {1, 2, 3, 4, 18}
             assert "admin_web" in screen(758, 1, "admin_cfg:open:19")[1]
             assert "admin_cleanup:open" in screen(759, 1, "admin_cfg:open:5")[1]
             assert "admin_bot_settings" in screen(760, 1, "admin_flag:1")[1]
             assert "admin_flag:1" in screen(761, 1, "admin_flag:1")[1]
             assert "admin_pages" in screen(762, 1, "admin_appearance")[1]
-            assert "admin_pages:8" in screen(763, 1, "admin_pages")[1]
+            listed = screen(763, 1, "admin_pages")[1]
+            assert "admin_pages:8" in listed
+            assert "Доступ заблокирован" in [v["text"] for v in listed.values()]
+            assert "access_blocked" not in str(listed)
             assert "admin_pages:0" in screen(764, 1, "admin_pages:8")[1]
             assert "Обычная" in settings["admin_sub_format"]["text"]
             assert "✅" in screen(740, 1, "admin_sub_format")[1]["admin_sub_format:standard"]["text"]
@@ -284,7 +307,7 @@ def run(executable, fixture):
                 db.execute("UPDATE users SET is_bot_blocked=0 WHERE telegram_id=2")
             print("Directory filters, broadcast preview, confirmation and blocked recipient exclusion passed")
             _, page_buttons = screen(209,1,"admin_page:main")
-            item = next(k for k,v in page_buttons.items() if k.startswith("admin_ed:button:") and "Подписки" in v["text"])
+            item = next(k for k,v in page_buttons.items() if k.startswith("admin_ed:button:") and "Подписка" in v["text"])
             _, editing = screen(210,1,item)
             rename = next(k for k in editing if k.startswith("admin_ed:name:"))
             screen(211,1,rename)
@@ -332,7 +355,7 @@ def run(executable, fixture):
                 assert "activate:1" in screen(9,2,"cmd_trial")[1]
                 update(10,2,"activate:1")
                 assert outgoing.get(timeout=15)[0] == "sendPhoto"
-                assert "key:1" in screen(11,2,"cmd_my_keys")[1]
+                assert "renew:1" in screen(11,2,"cmd_my_keys")[1]
                 assert "replace:1" in screen(12,2,"key:1")[1]
                 assert "confirm:1:1" in screen(13,2,"replace:1")[1]
                 assert "recreate:1:1" in screen(14,2,"confirm:1:1")[1]
@@ -342,9 +365,9 @@ def run(executable, fixture):
                 print("Admin inbound selection, trial QR and QR-free replacement passed")
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     db.execute("UPDATE settings SET value='1' WHERE key='stars_enabled'")
-                assert "tariff:0:2" in screen(16, 2, "cmd_buy")[1]
-                assert "pay:0:2:stars" in screen(17, 2, "tariff:0:2")[1]
-                update(18, 2, "pay:0:2:stars")
+                assert "tariff:1:2" in screen(16, 2, "renew:1")[1]
+                assert "pay:1:2:stars" in screen(17, 2, "tariff:1:2")[1]
+                update(18, 2, "pay:1:2:stars")
                 method, invoice = outgoing.get(timeout=10)
                 assert method == "sendInvoice" and invoice["currency"] == "XTR", method
                 price = invoice["prices"][0]["amount"]
@@ -361,7 +384,7 @@ def run(executable, fixture):
                             receipt, telegram_payment_charge_id="local-stars-receipt")}})
                     assert outgoing.get(timeout=15)[0] == "sendPhoto"
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
-                    assert db.execute("SELECT count(*) FROM vpn_keys").fetchone() == (2,)
+                    assert db.execute("SELECT count(*) FROM vpn_keys").fetchone() == (1,)
                     assert db.execute("SELECT status FROM payments WHERE order_id=?", (invoice["payload"],)).fetchone() == ("paid",)
                     assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("stars","local-stars-receipt","succeeded")
                 print("Stars invoice, invalid amount rejection and duplicate confirmation passed")
@@ -577,6 +600,41 @@ def run(executable, fixture):
             screen(581,1,change)
             assert "Скидка 33%" in message(582,1,"33")["text"]
             print("Batch of 500 single-use coupons, pagination, unlimited promo code and discount edit passed")
+            screen(810, 87654, "/start")
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE users SET personal_balance=10000 WHERE telegram_id=87654")
+                uid=db.execute("SELECT id FROM users WHERE telegram_id=87654").fetchone()[0]
+                kid=db.execute("INSERT INTO vpn_keys(user_id,tariff_id,traffic_used,traffic_limit,max_ips_override,custom_name) VALUES(?,1,123,1073741824,2,'Phone')",(uid,)).lastrowid
+                db.execute("UPDATE settings SET value='0' WHERE key='referral_enabled'")
+            for idx,price in enumerate(["12,50","5","25"]):
+                screen(820+2*idx,1,f"admin_cfg:open:{idx+30}")
+                message(821+2*idx,1,price)
+            home=screen(830,87654,"/start")[1]
+            assert "cmd_buy" not in home and "cmd_trial" not in home
+            for idx,kind in enumerate(["device","traffic"]):
+                action=f"extra:{kid}:{kind}"
+                assert action in screen(840+idx*4,87654,"cmd_my_keys")[1]
+                options=screen(841+idx*4,87654,action)[1]
+                confirm=next(x for x in options if x.startswith("charge:"))
+                screen(842+idx*4,87654,confirm)
+                screen(843+idx*4,87654,confirm)
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT personal_balance FROM users WHERE id=?",(uid,)).fetchone()==(6250,)
+                assert db.execute("SELECT max_ips_override,traffic_limit,traffic_used FROM vpn_keys WHERE user_id=?",(uid,)).fetchall()==[(3,6*1073741824,123)]
+                assert db.execute("SELECT count(*) FROM balance_operations WHERE user_id=? AND reference_type='addon'",(uid,)).fetchone()==(2,)
+                db.execute("UPDATE settings SET value='hwid' WHERE key='device_limit_mode'")
+                fixture.devices=[{"id":17,"deviceModel":"Alpha","deviceOs":"Android"}]
+                sid=db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version)
+                                  VALUES('Fixture','127.0.0.1',?,'/qa/','','','http','local','3.12.0')""",(fixture.server_port,)).lastrowid
+                db.execute("UPDATE vpn_keys SET server_id=?,panel_email='phone',sub_id='qaPhone' WHERE id=?",(sid,kid))
+            assert f"devices:{kid}" in screen(850,87654,"cmd_my_keys")[1]
+            action=f"device:{kid}:17"
+            assert action in screen(851,87654,f"devices:{kid}")[1]
+            title,options=screen(852,87654,action)
+            assert fixture.devices and "Alpha" in title
+            confirm=next(x for x in options if x.startswith("unlink:"))
+            assert action not in screen(853,87654,confirm)[1] and not fixture.devices
+            print("Single card, paid quota and device, confirmation replay and HWID removal passed")
             mail_test(work)
         finally:
             process.terminate()

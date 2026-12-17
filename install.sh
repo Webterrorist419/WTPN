@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.4
+default_release=rust-v0.1.0-beta.5
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -129,6 +129,7 @@ apply_proxy(){
     [[ ! -L $challenge && ! -L $secure && ! -L /etc/${prefix}-tls ]] || return 1
     install -d -m755 /etc/nginx/conf.d "$challenge" || return 1
     install -d -m700 "$secure" || return 1
+    touch "$secure/.wtpn-managed" || return 1
     if [[ $tls_mode == pem ]]; then
         bundle=$(mktemp -d "$secure/pem-XXXXXXXX") || return 1
         cert=$bundle/fullchain.pem
@@ -177,29 +178,109 @@ UNIT
     curl -kfsS --noproxy '*' --resolve "$source:443:127.0.0.1" --retry 4 --retry-connrefused --max-time 6 "https://$source/health" | grep -q '"ready":true'
 }
 # END native HTTPS helpers
+run_action() {
+    if [[ -n ${BASH_EXECUTION_STRING:-} ]]; then
+        bash -c "$BASH_EXECUTION_STRING" wtpn "$@"
+    else
+        bash "$0" "$@"
+    fi
+}
+managed_service() {
+    local service=$1 folder=$2 account=$3
+    [[ -f $service && ! -L $service && -d $folder && ! -L $folder ]] || return 1
+    grep -Fxq "User=$account" "$service" || return 1
+    if grep -Fxq "WorkingDirectory=$folder" "$service"; then
+        local parent=${folder%/*}
+        grep -Fxq "ExecStart=$folder/${parent##*/}" "$service"
+    else
+        [[ $account == yadreno-* ]] &&
+            grep -Fxq "WorkingDirectory=$folder/app" "$service" &&
+            grep -Fxq "ExecStart=$folder/venv/bin/python $folder/app/main.py" "$service"
+    fi
+}
 list_instances() {
-    local name service
+    local name service prefix account state
+    instances=()
+    printf '\nУстановленные экземпляры\n'
     for service in /etc/systemd/system/{wtpn,yadrenovpn}-*.service; do
-        [[ -f $service && ! -L $service ]] || continue
         name=${service##*/}
+        prefix=${name%%-*}
         name=${name#*-}
         name=${name%.service}
-        printf '%-24s ' "$name"
-        systemctl is-active "${service##*/}" || :
+        [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || continue
+        account=wtpn-$name
+        if [[ $prefix == yadrenovpn ]]; then account=yadreno-$name; fi
+        managed_service "$service" "/opt/$prefix/$name" "$account" || continue
+        instances+=("$name")
+        state=$(systemctl is-active "${service##*/}" || :)
+        case $state in active) state=работает;; inactive) state=остановлен;; failed) state=ошибка;; esac
+        printf '%2d. %-22s %s\n' "${#instances[@]}" "$name" "$state"
     done
+    if (( ! ${#instances[@]} )); then printf 'Нет установленных ботов\n'; fi
+}
+remove_instance() {
+    managed_service "$service" "$folder" "$account" || fail "Неизвестная служба $unit"
+    [[ $source == "$name" ]] || fail "Подтвердите удаление"
+    exec 9>/run/yadrenovpn-install.lock
+    flock -n 9 || fail "Уже запущен установщик"
+    tls_preflight
+    [[ ! -L /etc/${prefix}-tls && ! -L $secure && ! -L $challenge ]] || fail "Ссылка в пути HTTPS"
+    local record home
+    record=$(getent passwd "$account" || :)
+    if [[ -n $record ]]; then
+        home=$(cut -d: -f6 <<< "$record")
+        [[ ( $home == "$folder" || ( $prefix == yadrenovpn && $home == /nonexistent ) ) && $(cut -d: -f3 <<< "$record") != 0 ]] || fail "Проверьте владельца $account"
+    fi
+    if [[ -f $timer ]]; then systemctl disable --now "${timer##*/}"; fi
+    if [[ -f $renew ]]; then systemctl stop "${renew##*/}"; fi
+    systemctl disable --now "$unit"
+    if [[ -f $proxy ]]; then
+        rm -- "$proxy"
+        nginx -t
+        if systemctl is-active --quiet nginx; then systemctl reload nginx; fi
+    fi
+    if [[ -n $record ]]; then userdel "$account"; fi
+    rm -rf --one-file-system -- "$folder"
+    if [[ -f $secure/.wtpn-managed || -d $secure/certificates || -d $secure/accounts ]] ||
+        compgen -G "$secure/pem-????????" >/dev/null; then
+        rm -rf --one-file-system -- "$secure"
+    fi
+    # The ACME webroot may contain unrelated content. Only prune empty directories.
+    if [[ -d $challenge && ! -L $challenge/.well-known ]]; then
+        rmdir --ignore-fail-on-non-empty "$challenge/.well-known/acme-challenge" "$challenge/.well-known" "$challenge" 2>/dev/null || :
+    fi
+    rm -f -- "$service" "$timer" "$renew"
+    systemctl daemon-reload
+    printf 'Удалён экземпляр %s\n' "$name"
 }
 menu() {
     local choice action name source tmp lang admins token port host
     while true; do
-        printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу  0) Выход\n'
+        list_instances
+        printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу\n12) Удалить один экземпляр  13) Удалить все экземпляры  0) Выход\n'
         read -rp 'Действие > ' choice || return 0
         case $choice in
             0) return 0 ;;
-            2) list_instances; continue ;;
-            1|3|4|5|6|7|8|9|10|11) ;;
+            2) continue ;;
+            13)
+                (( ${#instances[@]} )) || continue
+                printf 'Будут удалены все перечисленные боты, их базы, настройки, сертификаты и резервные копии экземпляров.\n'
+                read -rp 'Для подтверждения введите УДАЛИТЬ ВСЕ > ' action
+                if [[ $action == 'УДАЛИТЬ ВСЕ' ]]; then
+                    for name in "${instances[@]}"; do run_action remove "$name" "$name" || break; done
+                fi
+                continue ;;
+            1|3|4|5|6|7|8|9|10|11|12) ;;
             *) continue ;;
         esac
-        read -rp 'Имя экземпляра > ' name
+        if [[ $choice == 1 ]]; then
+            read -rp 'Имя экземпляра > ' name
+        else
+            (( ${#instances[@]} )) || continue
+            read -rp 'Номер экземпляра > ' action
+            if [[ ! $action =~ ^[1-9][0-9]{0,5}$ ]] || (( action > ${#instances[@]} )); then printf 'Неверный номер\n'; continue; fi
+            name=${instances[action-1]}
+        fi
         [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
         case $choice in
             1)
@@ -208,7 +289,7 @@ menu() {
                 read -rp 'Язык (ar de en es fa fr id ja pt ru sk tr vi zh-CN zh-TW) [ru] > ' lang
                 read -rp 'Telegram ID администраторов через запятую > ' admins
                 read -rp 'Порт [авто] > ' port
-                read -rsp 'Токен Telegram > ' token; printf '\n'
+                read -rp 'Токен Telegram (ввод виден) > ' token
                 lang=${lang:-ru}
                 admins=${admins// /}
                 if [[ ! $lang =~ ^[A-Za-z-]+$ || ! $admins =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ || ! $token =~ ^[0-9]+:[A-Za-z0-9_-]+$ || ! ${port:-null} =~ ^([0-9]+|null)$ ]]; then
@@ -218,31 +299,34 @@ menu() {
                 trap 'rm -f -- "$tmp"' EXIT
                 printf '{"bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_port":%s}\n' "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
                 unset token
-                bash "$0" install "$name" "$source" "$tmp" || :
+                run_action install "$name" "$source" "$tmp" || :
                 rm -f -- "$tmp"; trap - EXIT ;;
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
-                bash "$0" "$action" "$name" || : ;;
+                run_action "$action" "$name" || : ;;
             7) read -rp 'Домен без https:// > ' host
                read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " action
                case $action in
-                    1) bash "$0" web "$name" "$host" external || : ;;
+                    1) run_action web "$name" "$host" external || : ;;
                     2) read -rp 'Полная цепочка сертификата > ' source
                        read -rp 'Закрытый ключ > ' tmp
-                       bash "$0" web "$name" "$host" pem "$source" "$tmp" || : ;;
+                       run_action web "$name" "$host" pem "$source" "$tmp" || : ;;
                     3) read -rp 'Адрес электронной почты > ' source
                        read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " action
-                       if [[ $action == ДА ]]; then bash "$0" web "$name" "$host" acme "$source" --accept-tos || :; fi ;;
+                       if [[ $action == ДА ]]; then run_action web "$name" "$host" acme "$source" --accept-tos || :; fi ;;
                esac ;;
-            8) bash "$0" web-off "$name" || : ;;
+            8) run_action web-off "$name" || : ;;
             9) read -rp "Тег или каталог с архивом [$default_release] > " source
                source=${source:-$default_release}
-               bash "$0" upgrade "$name" "$source" || : ;;
+               run_action upgrade "$name" "$source" || : ;;
             10) read -rp 'Для отката данных повторите имя > ' action
-                if [[ $action == "$name" ]]; then bash "$0" rollback "$name" || :; fi ;;
+                if [[ $action == "$name" ]]; then run_action rollback "$name" || :; fi ;;
+            12) printf 'Будут удалены бот %s, база, настройки, сертификаты и резервные копии экземпляра.\n' "$name"
+                read -rp 'Для удаления повторите имя > ' action
+                if [[ $action == "$name" ]]; then run_action remove "$name" "$action" || :; fi ;;
             11) read -rp 'Путь к сохранённой базе SQLite > ' source
                 read -rp 'Для замены базы повторите имя > ' action
-                if [[ $action == "$name" ]]; then bash "$0" restore-db "$name" "$source" || :; fi ;;
+                if [[ $action == "$name" ]]; then run_action restore-db "$name" "$source" || :; fi ;;
         esac
     done
 }
@@ -300,6 +384,7 @@ exists=0
 [[ ! -d $folder ]] || exists=1
 case "$action" in
     install) [[ $exists == 0 && ! -e $service && -f $config ]] || fail "install NAME VERSION CONFIG.json требует новый экземпляр и конфигурацию" ;;
+    remove) remove_instance; exit 0 ;;
     start|stop|restart|status|logs)
         [[ -f $service && -d $folder ]] || fail "Нет экземпляра"
         if [[ $action == logs ]]; then exec journalctl -u "$unit" --no-pager -n 100; fi

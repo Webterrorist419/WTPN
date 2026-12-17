@@ -167,6 +167,7 @@ fn price(c: &Connection, uid: i64, body: &Value, source: &str) -> Result<Value> 
                 "action_unavailable",
             )?;
         } else {
+            require(keys::available(c, uid)?, "action_unavailable")?;
             require(
                 key == 0 && !api::servers(c, n(&tariff["group_id"]))?.is_empty(),
                 "server_unavailable",
@@ -340,7 +341,7 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
         settlement::applied(c, &v, &meta)?
     } else {
         let kid = match s(&v["purpose"]) {
-            "key_purchase" => Some(keys::draft(c, uid, &tariff)?),
+            "key_purchase" => Some(keys::issue(c, uid, &tariff)?),
             "key_renewal" => {
                 let key = n(&v["vpn_key_id"]);
                 let old = api::owned(c, uid, key)?;
@@ -636,5 +637,15 @@ fn balance_order() -> Result<()> {
         7200000
     );
     assert!(order(&c, uid + 1, &id).is_err());
+    assert!(
+        quote(
+            &c,
+            uid,
+            json!({"payment_type":"balance","tariff_id":2,"purpose":"key_purchase"}),
+            "site"
+        )
+        .is_err()
+    );
+    assert!(keys::draft(&c, uid, &json!({"id":2})).is_err());
     db::check(&c)
 }

@@ -114,6 +114,9 @@ const FIELDS: &[(&str, &str, &str)] = &[
         "Уведомления по уровням",
         "1|2|3|1,2|1,3|2,3|1,2,3",
     ),
+    ("addon_device_price", "Цена за 1 устройство", "price"),
+    ("addon_traffic_gb", "Размер пакета в ГБ", "1..100000"),
+    ("addon_traffic_price", "Цена за пакет трафика", "price"),
 ];
 
 // Keep field IDs stable for buttons sent before the menu was grouped.
@@ -126,6 +129,7 @@ fn field_parent(index: usize) -> &'static str {
         14..=18 => "admin_coupons_auto",
         19..=21 => "admin_web",
         22 => "admin_payments",
+        30..=32 => "admin_addons",
         23..=27 | 29 => "admin_ref_options",
         _ => "admin_bot_settings",
     }
@@ -150,6 +154,7 @@ fn display_value(raw: &str) -> &str {
 
 pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Value>>)> {
     let (title, parent, flags): (_, _, &[(usize, &str)]) = match tab {
+        "admin_addons" => ("📦 Докупка устройств и трафика", "admin_payments", &[]),
         "admin_limits" => ("📱 Устройства и сроки", "admin_bot_settings", &[]),
         "admin_notifications" => (
             "🔔 Уведомления",
@@ -202,7 +207,14 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
         };
         kb.push(vec![btn(&text, &format!("admin_cfg:open:{i}"))]);
     }
-    Ok((title.into(), parent.into(), kb))
+    let mut title = title.to_owned();
+    if tab == "admin_addons" {
+        title.push_str(&format!("\nЦены в {}. Оплата с баланса. Пустая цена или 0 отключает продажу. Для трафика укажите также размер пакета. Дополнительное устройство действует до продления подписки.",html(&setting(c,"base_currency")?)));
+        if payment::methods(c, false, true)?.is_empty() {
+            title.push_str("\n⚠️ Для пополнения баланса подключите платёжную систему.");
+        }
+    }
+    Ok((title, parent.into(), kb))
 }
 
 fn validate(rule: &str, raw: &str) -> Result<String> {
@@ -405,8 +417,9 @@ pub async fn handle(
                 }
                 let hint = match rule {
                     "keyboard" => {
-                        "Отправьте JSON клавиатуры или «-» для отключения.\n<code>{\"message_text\":\"Меню\",\"rows\":[[{\"label\":\"Подписки\",\"command\":\"/mykeys\"}]]}</code>"
+                        "Отправьте JSON клавиатуры или «-» для отключения.\n<code>{\"message_text\":\"Меню\",\"rows\":[[{\"label\":\"Подписка\",\"command\":\"/mykeys\"}]]}</code>"
                     }
+                    "price" => "Введите цену в основной валюте или 0 для отключения.",
                     "text" => "Отправьте новый текст.",
                     _ => rule,
                 };
@@ -429,7 +442,16 @@ pub async fn handle(
                 require(op == "set" && rule.contains('|'), BAD)?;
                 args.get(3).copied().ok_or(Fault(BAD))?
             };
-            let value = validate(rule, raw)?;
+            let value = if rule == "price" {
+                let base = db::run(&app.db, |c| setting(c, "base_currency")).await?;
+                if raw == "0" {
+                    raw.to_owned()
+                } else {
+                    payment::amount(payment::parse_amount(raw, &base).ok_or(Fault(BAD))?, &base)
+                }
+            } else {
+                validate(rule, raw)?
+            };
             if key == "device_limit_mode" {
                 let failures = devices(app, &value).await?;
                 if !failures.is_empty() {

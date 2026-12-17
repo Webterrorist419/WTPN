@@ -307,6 +307,7 @@ pub async fn import(app: &App, uid: i64, body: Value) -> Result<Value> {
         let (g,selected)=options.pop().unwrap();
         let mut ids:Vec<i64>=existing.iter().map(|k|n(&k["id"])).collect();
         if ids.is_empty(){
+            require(list.len()==1 && keys::available(&tx,uid)?,"action_unavailable")?;
             for (m,sid) in list.iter().zip(selected){
                 ids.push(insert(&tx,uid,&user,n(&g["tariff"]),sid,m,&endpoint)?);
             }

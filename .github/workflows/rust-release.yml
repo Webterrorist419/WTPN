@@ -32,6 +32,7 @@ jobs:
       - name: Verify installer and release package scripts
         run: |
           bash -n install.sh
+          python3 -B checks/rust_installer.py
           shellcheck install.sh deploy/package-rust.sh checks/rust_https.sh
           if command -v nginx >/dev/null; then sudo bash checks/rust_https.sh; fi
       - name: Check API, login and session persistence

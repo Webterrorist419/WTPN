@@ -199,7 +199,7 @@ fn dialog(c: &mut Connection, cmd: &str, msg: &Value, previous: &Value) -> Resul
         )?;
         for p in pages.iter().take(8) {
             kb.push(vec![btn(
-                s(&p["page_key"]),
+                page_title(s(&p["page_key"])),
                 &format!("admin_page:{}", p["id"]),
             )]);
         }
@@ -386,7 +386,7 @@ fn dialog(c: &mut Connection, cmd: &str, msg: &Value, previous: &Value) -> Resul
         ]);
         format!(
             "<b>{}</b>\n{}",
-            html(s(&row["page_key"])),
+            html(page_title(s(&row["page_key"]))),
             html(&s(&row["text"]).chars().take(3000).collect::<String>())
         )
     };
@@ -426,4 +426,93 @@ fn overrides_do_not_drop_other_buttons() -> Result<()> {
     assert!(valid_target(&c, "web_app", "http://example.org").is_err());
     assert!(valid_target(&c, "url", "javascript:alert()").is_err());
     Ok(())
+}
+
+fn page_title(key: &str) -> &str {
+    match key {
+        "access_blocked" => "Доступ заблокирован",
+        "action_unavailable" => "Действие недоступно",
+        "balance_insufficient" => "Недостаточно средств",
+        "balance_topup_amount" => "Ввод суммы пополнения",
+        "balance_topup_amount_invalid" => "Неверная сумма пополнения",
+        "balance_topup_result" => "Результат пополнения",
+        "custom_profile" => "Профиль пользователя",
+        "demo_payment" => "Тестовый платёж",
+        "expired_keys_deleted" => "Удаление истёкших подписок",
+        "expiry_notification_actions" => "Напоминание об окончании",
+        "help" => "Помощь",
+        "key_delivery" => "Выдача подписки",
+        "key_delivery_failed" => "Ошибка выдачи подписки",
+        "key_delivery_partial" => "Частичная выдача подписки",
+        "key_details" => "Карточка подписки",
+        "key_devices" => "Устройства пользователя",
+        "key_not_found" => "Подписка не найдена",
+        "key_operation_failed" => "Ошибка операции с подпиской",
+        "key_operation_unavailable" => "Операция с подпиской недоступна",
+        "key_progress" => "Обработка подписки",
+        "key_rename_invalid" => "Неверное имя подписки",
+        "key_rename_prompt" => "Ввод имени подписки",
+        "key_renewed" => "Подписка продлена",
+        "key_replace_confirm" => "Подтверждение замены сервера",
+        "key_replace_server_select" => "Выбор сервера для замены",
+        "key_replace_server_unavailable" => "Замена сервера недоступна",
+        "key_show_unconfigured" => "Подписка не настроена",
+        "key_status" => "Статус подписки",
+        "key_subscription_host_select" => "Выбор адреса подписки",
+        "lapsed_key_coupon" => "Купон после окончания подписки",
+        "main" => "Главное меню",
+        "my_keys" => "Список подписок",
+        "my_keys_empty" => "Нет подписки",
+        "my_keys_key_deleted" => "Подписка удалена",
+        "new_key_no_servers" => "Нет доступных серверов",
+        "new_key_server_select" => "Первый выбор сервера",
+        "payment_auto_completed" => "Автоматическая оплата",
+        "payment_canceled" => "Платёж отменён",
+        "payment_check_wait" => "Ожидание проверки платежа",
+        "payment_completed" => "Оплата прошла",
+        "payment_coupon_message" => "Купон после оплаты",
+        "payment_creating" => "Создание платежа",
+        "payment_failed" => "Ошибка оплаты",
+        "payment_link_renewal" => "Ссылка на оплату продления",
+        "payment_link_topup" => "Ссылка на пополнение",
+        "payment_method_select" => "Способ оплаты",
+        "payment_method_select_renewal" => "Способ оплаты продления",
+        "payment_method_select_surcharge" => "Способ доплаты",
+        "payment_method_select_topup" => "Способ пополнения",
+        "payment_minimum_unavailable" => "Сумма ниже минимальной",
+        "payment_order_unavailable" => "Заказ недоступен",
+        "payment_pending" => "Ожидание оплаты",
+        "payment_tariff_select" => "Выбор тарифа",
+        "payment_unavailable" => "Оплата недоступна",
+        "prepayment" => "Покупка подписки",
+        "prepayment_unavailable" => "Покупка недоступна",
+        "promo_applied" => "Промокод применён",
+        "promo_enter" => "Ввод промокода",
+        "promo_exhausted" => "Лимит промокода исчерпан",
+        "promo_expired" => "Промокод истёк",
+        "promo_inactive" => "Промокод выключен",
+        "promo_invalid" => "Неверный промокод",
+        "promo_link_saved" => "Промокод из ссылки сохранён",
+        "promo_not_found" => "Промокод не найден",
+        "promo_status" => "Статус промокода",
+        "promo_unavailable" => "Промокоды недоступны",
+        "qr_payment" => "Оплата по QR-коду",
+        "referral" => "Реферальная программа",
+        "renew_payment" => "Продление подписки",
+        "renew_payment_unavailable" => "Продление недоступно",
+        "screen_unavailable" => "Страница недоступна",
+        "show_id" => "Идентификатор пользователя",
+        "support_admin_notification" => "Уведомление поддержки для админа",
+        "support_failed" => "Ошибка обращения в поддержку",
+        "support_format_unsupported" => "Неподдерживаемый формат обращения",
+        "support_reply" => "Ответ поддержки",
+        "support_reply_start" => "Начало ответа в поддержку",
+        "support_sent" => "Обращение отправлено",
+        "support_start" => "Обращение в поддержку",
+        "support_status" => "Статус обращения",
+        "support_thread_unavailable" => "Переписка недоступна",
+        "trial" => "Пробная подписка",
+        "trial_already_used" => "Пробный период использован",
+        custom => custom,
+    }
 }

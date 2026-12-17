@@ -1,3 +1,4 @@
+mod addons;
 mod admin;
 mod admin_keys;
 mod api;

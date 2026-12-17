@@ -474,6 +474,7 @@ pub async fn handle(
                 title=tr("admin_misc.admin_main_menu_kb.2");
                 buttons.push(line("💳 Платёжные системы","admin_providers"));
                 for (idx,item) in [(4,"admin_groups"),(5,"admin_tariffs"),(6,"admin_rates"),(7,"admin_trials")]{buttons.push(line(&tr(&format!("admin_payments.payments_menu_kb.{idx}")),item));}
+                buttons.push(line("📦 Докупка устройств и трафика","admin_addons"));
                 buttons.push(line("🧾 Чеки ЮKassa для Telegram","admin_cfg:open:22"));
             },
             "admin_rates"=>{
@@ -558,7 +559,7 @@ pub async fn handle(
                 }
                 let route=if from_list {format!("admin_user:{selected}:{}:{}",numeric(2),numeric(3))}else{format!("admin_user:{selected}")};
                 paginate(&mut buttons,&route,if from_list {numeric(4)} else if args[0]=="admin_user"{numeric(2)}else{0});
-                buttons.push(vec![btn("➕ По тарифу",&format!("admin_pick:{selected}")),btn("➕ Свой ключ",&format!("admin_k:issue:{selected}:0"))]);
+                if keys::available(&tx,selected)? { buttons.push(vec![btn("➕ По тарифу",&format!("admin_pick:{selected}")),btn("➕ Свой ключ",&format!("admin_k:issue:{selected}:0"))]); }
                 let mut account=line("💰 Баланс",&format!("admin_credit:{selected}"));
                 if n(&u["telegram_id"])>0{account.push(btn("💬 Переписка",&format!("admin_ticket:list:{selected}:0")));}
                 buttons.push(account);
@@ -593,7 +594,7 @@ pub async fn handle(
                 buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.3"),"admin_backup"));
             },
-            "admin_web"|"admin_limits"|"admin_notifications"|"admin_appearance"|"admin_coupons_auto"|"admin_ref_options"=>{
+            "admin_addons"|"admin_web"|"admin_limits"|"admin_notifications"|"admin_appearance"|"admin_coupons_auto"|"admin_ref_options"=>{
                 (title,parent,buttons)=controls::section(&tx,tab)?;
             },
             _=>bail!(Fault("action_unavailable"))
