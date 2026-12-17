@@ -309,6 +309,11 @@ pub async fn admin(
     if op != "list" {
         kb.push(vec![btn("💬 Поддержка", "admin_ticket:list")]);
     }
-    kb.push(vec![btn("⬅️", "admin_panel")]);
+    let back = if op == "list" && tid > 0 {
+        format!("admin_user:{tid}")
+    } else {
+        "admin_users".into()
+    };
+    kb.push(vec![btn("⬅️ Назад", &back), telegram::home(app)]);
     Ok(page(&title, kb))
 }

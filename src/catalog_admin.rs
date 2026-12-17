@@ -111,12 +111,12 @@ pub async fn edit(app: &App, chat: i64, args: &[&str], msg: &Value, prev: &Value
         .ok_or(Fault("invalid_request"))?
         .parse::<i64>()?;
     let (back, prompt) = match op {
-        "groupname" => ("admin_groups".into(), "Новое название группы"),
+        "groupname" => (format!("admin_group:{id}"), "Новое название группы"),
         "parent" => (
-            "admin_groups".into(),
+            format!("admin_group:{id}"),
             "Введите номер родительской группы. 0 отключает объединение подписок.",
         ),
-        "groupsort" => ("admin_groups".into(), "Порядковый номер группы"),
+        "groupsort" => (format!("admin_group:{id}"), "Порядковый номер группы"),
         "srvname" => (format!("admin_server:{id}"), "Новое название сервера"),
         "capacity" => (
             format!("admin_server:{id}"),

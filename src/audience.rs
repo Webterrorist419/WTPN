@@ -38,7 +38,7 @@ fn labels(app: &App, mail: bool, mask: u16) -> Vec<Vec<Value>> {
     } else {
         "admin_filters"
     };
-    let mut kb = vec![];
+    let mut options = vec![];
     for i in 0..if mail { 5 } else { 9 } {
         let label = match (mail, i) {
             (true, 1) => translate(app, "broadcast_audience.module.1"),
@@ -46,11 +46,15 @@ fn labels(app: &App, mail: bool, mask: u16) -> Vec<Vec<Value>> {
             _ => translate(app, &format!("admin_user_filters.module.{}", i + 1)),
         };
         let mark = if mask & (1 << i) == 0 { "⬜" } else { "✅" };
-        kb.push(vec![btn(
+        options.push(btn(
             &format!("{mark} {label}"),
             &format!("{action}:{}", mask ^ (1 << i)),
-        )]);
+        ));
     }
+    let mut kb: Vec<_> = options
+        .chunks(if mail { 1 } else { 2 })
+        .map(|pair| pair.to_vec())
+        .collect();
     kb.push(vec![btn("Сбросить фильтры", &format!("{action}:0"))]);
     kb
 }
@@ -75,21 +79,16 @@ pub fn directory(
         )]);
         return Ok((heading, kb));
     }
-    let mut kb = vec![
-        vec![
-            btn("➕", "admin_adduser"),
-            btn(&translate(app, "admin_users.users_menu_kb.2"), "admin_find"),
-        ],
-        vec![btn(
-            &format!("Фильтры · {}", mask.count_ones()),
-            &format!("admin_filters:{mask}"),
-        )],
-    ];
+    let mut kb = vec![vec![btn(
+        &format!("Фильтры · {}", mask.count_ones()),
+        &format!("admin_filters:{mask}"),
+    )]];
+    const PAGE_SIZE: i64 = 8;
     let offset = offset.clamp(0, total.saturating_sub(1).max(0));
     for u in rows(
         c,
         &format!(
-            "SELECT id,telegram_id,username,account_name FROM users u WHERE {sql} ORDER BY id DESC LIMIT 20 OFFSET ?"
+            "SELECT id,telegram_id,username,account_name FROM users u WHERE {sql} ORDER BY id DESC LIMIT {PAGE_SIZE} OFFSET ?"
         ),
         [offset],
     )? {
@@ -102,17 +101,23 @@ pub fn directory(
                 .unwrap_or_else(|| "Web".into()),
             u["username"].as_str().unwrap_or(s(&u["account_name"]))
         );
-        kb.push(vec![btn(&label, &format!("admin_user:{}", u["id"]))]);
+        kb.push(vec![btn(
+            &label,
+            &format!("admin_user:{}:{offset}:{mask}", u["id"]),
+        )]);
     }
     let mut pager = vec![];
     if offset > 0 {
         pager.push(btn(
             "◀️",
-            &format!("admin_users:{}:{mask}", (offset - 20).max(0)),
+            &format!("admin_users:{}:{mask}", (offset - PAGE_SIZE).max(0)),
         ));
     }
-    if offset + 20 < total {
-        pager.push(btn("▶️", &format!("admin_users:{}:{mask}", offset + 20)));
+    if offset + PAGE_SIZE < total {
+        pager.push(btn(
+            "▶️",
+            &format!("admin_users:{}:{mask}", offset + PAGE_SIZE),
+        ));
     }
     if !pager.is_empty() {
         kb.push(pager);

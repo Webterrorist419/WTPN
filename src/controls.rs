@@ -5,14 +5,10 @@ use telegram::{btn, page, remember};
 const BAD: &str = "invalid_request";
 const FIELDS: &[(&str, &str, &str)] = &[
     ("device_limit_mode", "Ограничение устройств", "ip|hwid"),
-    (
-        "notification_days",
-        "Предупреждение об истечении, дней",
-        "0..365",
-    ),
+    ("notification_days", "До истечения, дней", "0..365"),
     (
         "expired_key_panel_cleanup_delay_days",
-        "Удалять из панели через дней",
+        "Удаление из панели, дней",
         "0..3650",
     ),
     (
@@ -47,7 +43,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     ),
     (
         "support_claim_cleanup_mode",
-        "Когда администратор отвечает",
+        "После ответа в поддержке",
         "remove_button|delete_message",
     ),
     (
@@ -79,7 +75,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     ("web_ui_theme", "Начальная тема", "light|dark"),
     (
         "web_ui_sync_interval_seconds",
-        "Проверка обновлений сайта, секунд",
+        "Обновление сайта, сек.",
         "30..86400",
     ),
     ("cards_yookassa_receipt", "Чеки ЮKassa для Telegram", "0|1"),
@@ -119,6 +115,95 @@ const FIELDS: &[(&str, &str, &str)] = &[
         "1|2|3|1,2|1,3|2,3|1,2,3",
     ),
 ];
+
+// Keep field IDs stable for buttons sent before the menu was grouped.
+fn field_parent(index: usize) -> &'static str {
+    match index {
+        0 | 2 | 3 | 7 => "admin_limits",
+        1 | 11 | 12 => "admin_notifications",
+        4..=6 => "admin_cleanup:open",
+        8..=10 | 13 | 28 => "admin_appearance",
+        14..=18 => "admin_coupons_auto",
+        19..=21 => "admin_web",
+        22 => "admin_payments",
+        23..=27 | 29 => "admin_ref_options",
+        _ => "admin_bot_settings",
+    }
+}
+
+fn display_value(raw: &str) -> &str {
+    match raw {
+        "0" => "Выкл.",
+        "1" => "Вкл.",
+        "ip" => "IP",
+        "hwid" => "HWID",
+        "light" => "Светлая",
+        "dark" => "Тёмная",
+        "remove_button" => "Убрать кнопку",
+        "delete_message" => "Удалить сообщение",
+        "clear" => "Clear",
+        "signal" => "Signal",
+        "friendly" => "Friendly",
+        _ => raw,
+    }
+}
+
+pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Value>>)> {
+    let (title, parent, flags): (_, _, &[(usize, &str)]) = match tab {
+        "admin_limits" => ("📱 Устройства и сроки", "admin_bot_settings", &[]),
+        "admin_notifications" => (
+            "🔔 Уведомления",
+            "admin_bot_settings",
+            &[(18, "Уведомлять об удалении ключа")],
+        ),
+        "admin_web" => (
+            "🌐 Веб и Mini App",
+            "admin_bot_settings",
+            &[(1, "Вход через Telegram"), (2, "Восстановление по почте")],
+        ),
+        "admin_appearance" => ("✏️ Тексты и кнопки", "admin_bot_settings", &[]),
+        "admin_coupons_auto" => (
+            "🎫 Автоматические купоны",
+            "admin_codes:coupon",
+            &[(3, "Купон за покупку"), (4, "Купон для возврата")],
+        ),
+        "admin_ref_options" => ("🔗 Настройки рефералов", "admin_refs", &[]),
+        _ => bail!(Fault(BAD)),
+    };
+    let mut kb = vec![];
+    if tab == "admin_appearance" {
+        kb.push(vec![btn("📝 Редактор страниц", "admin_pages")]);
+    }
+    for &(id, label) in flags {
+        let mark = if setting(c, admin::FLAGS[id])? == "1" {
+            "🟢"
+        } else {
+            "⚪"
+        };
+        kb.push(vec![btn(
+            &format!("{mark} {label}"),
+            &format!("admin_flag:{id}"),
+        )]);
+    }
+    for (i, (key, label, rule)) in FIELDS.iter().enumerate() {
+        if field_parent(i) != tab {
+            continue;
+        }
+        let v = setting(c, key)?;
+        let text = if v.is_empty() || matches!(*rule, "keyboard" | "text") {
+            label.to_string()
+        } else {
+            let shown = if rule.contains('|') && *key != "referral_notification_levels" {
+                display_value(&v)
+            } else {
+                &v
+            };
+            format!("{label} · {shown}")
+        };
+        kb.push(vec![btn(&text, &format!("admin_cfg:open:{i}"))]);
+    }
+    Ok((title.into(), parent.into(), kb))
+}
 
 fn validate(rule: &str, raw: &str) -> Result<String> {
     require(!raw.is_empty() && raw.chars().count() <= 3500, BAD)?;
@@ -262,9 +347,9 @@ pub async fn handle(
         .get(2)
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or_default();
-    let mut back = "admin_bot_settings".to_string();
+    let back: String;
     let mut kb = vec![];
-    let mut title = "⚙️ Настройки".to_string();
+    let mut title: String;
     if op == "check" || op == "sync" {
         let id = i64::try_from(index)?;
         let srv = panel::server(app, id).await?;
@@ -288,55 +373,36 @@ pub async fn handle(
                 &format!("admin_cfg:sync:{id}"),
             )]);
         }
-    } else if op == "list" {
-        let items = db::run(&app.db, |c| {
-            let mut list = vec![];
-            for (i, (key, label, rule)) in FIELDS.iter().enumerate() {
-                let v = setting(c, key)?;
-                let shown = if v.is_empty() {
-                    "—".to_string()
-                } else if matches!(*rule, "keyboard" | "text") {
-                    "✓".to_string()
-                } else {
-                    v
-                };
-                list.push(vec![btn(
-                    &format!("{label} · {shown}"),
-                    &format!("admin_cfg:open:{i}"),
-                )]);
-            }
-            Ok(list)
-        })
-        .await?;
-        kb.extend(items);
     } else {
         let &(key, label, rule) = FIELDS.get(index).ok_or(Fault(BAD))?;
-        back = "admin_cfg:list".into();
+        back = field_parent(index).into();
         title = format!("<b>{}</b>", html(label));
         let current = db::run(&app.db, move |c| setting(c, key)).await?;
         if op == "open" {
-            title.push_str(&format!(
-                "\n<code>{}</code>",
-                html(&current.chars().take(1000).collect::<String>())
-            ));
             if rule.contains('|') {
-                kb.push(
-                    rule.split('|')
-                        .map(|x| {
-                            let name = match x {
-                                "0" => "Выкл.",
-                                "1" => "Вкл.",
-                                "ip" => "IP",
-                                "hwid" => "Устройства",
-                                "light" => "Светлая",
-                                "dark" => "Тёмная",
-                                _ => x,
-                            };
-                            btn(name, &format!("admin_cfg:set:{index}:{x}"))
-                        })
-                        .collect(),
-                );
+                let choices: Vec<_> = rule
+                    .split('|')
+                    .map(|x| {
+                        let name = if key == "referral_notification_levels" {
+                            x
+                        } else {
+                            display_value(x)
+                        };
+                        let mark = if x == current { "🟢" } else { "⚪" };
+                        btn(
+                            &format!("{mark} {name}"),
+                            &format!("admin_cfg:set:{index}:{x}"),
+                        )
+                    })
+                    .collect();
+                kb.extend(choices.chunks(2).map(|row| row.to_vec()));
             } else {
+                if !current.is_empty() {
+                    title.push_str(&format!(
+                        "\n<code>{}</code>",
+                        html(&current.chars().take(1000).collect::<String>())
+                    ));
+                }
                 let hint = match rule {
                     "keyboard" => {
                         "Отправьте JSON клавиатуры или «-» для отключения.\n<code>{\"message_text\":\"Меню\",\"rows\":[[{\"label\":\"Подписки\",\"command\":\"/mykeys\"}]]}</code>"
@@ -372,7 +438,7 @@ pub async fn handle(
                             "Не удалось включить HWID. Нужна доступная 3x-ui версии 3.7.0 или новее.\n{}",
                             failures.join("\n")
                         ),
-                        vec![vec![btn("⬅️", &back)]],
+                        vec![vec![btn("⬅️ Назад", &back)]],
                     ));
                 }
             } else {
@@ -382,10 +448,10 @@ pub async fn handle(
                 })
                 .await?;
             }
-            title.push_str("\n✅");
+            title.push_str("\n✅ Сохранено");
         }
     }
-    kb.push(vec![btn("⬅️", &back), telegram::home(app)]);
+    kb.push(vec![btn("⬅️ Назад", &back), telegram::home(app)]);
     Ok(page(&title, kb))
 }
 

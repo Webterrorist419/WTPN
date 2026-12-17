@@ -194,10 +194,10 @@ fn dialog(c: &mut Connection, cmd: &str, msg: &Value, previous: &Value) -> Resul
         let start = arg(1).parse::<u32>().unwrap_or(0);
         let pages = rows(
             c,
-            "SELECT page_key,rowid AS id FROM pages WHERE page_kind IN ('core','custom','legacy_custom') ORDER BY page_key LIMIT 31 OFFSET ?",
+            "SELECT page_key,rowid AS id FROM pages WHERE page_kind IN ('core','custom','legacy_custom') ORDER BY page_key LIMIT 9 OFFSET ?",
             [start],
         )?;
-        for p in pages.iter().take(30) {
+        for p in pages.iter().take(8) {
             kb.push(vec![btn(
                 s(&p["page_key"]),
                 &format!("admin_page:{}", p["id"]),
@@ -207,18 +207,18 @@ fn dialog(c: &mut Connection, cmd: &str, msg: &Value, previous: &Value) -> Resul
         if start > 0 {
             nav.push(btn(
                 "◀️",
-                &format!("admin_pages:{}", start.saturating_sub(30)),
+                &format!("admin_pages:{}", start.saturating_sub(8)),
             ));
         }
-        if pages.len() > 30 {
-            nav.push(btn("▶️", &format!("admin_pages:{}", start + 30)));
+        if pages.len() > 8 {
+            nav.push(btn("▶️", &format!("admin_pages:{}", start + 8)));
         }
         if !nav.is_empty() {
             kb.push(nav);
         }
         kb.push(vec![
             btn("➕ Создать страницу", "admin_ed:new"),
-            btn("⬅️ Назад", "admin_bot_settings"),
+            btn("⬅️ Назад", "admin_appearance"),
         ]);
         return Ok((page("📝 Страницы", kb), Value::Null));
     }

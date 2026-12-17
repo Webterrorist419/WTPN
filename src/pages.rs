@@ -588,7 +588,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     let mut kb: Vec<_> = keyboard.into_values().collect();
     if view == "main" && app.cfg.admin_ids.contains(&chat) {
-        kb.push(vec![btn("⚙️ Admin", "admin_panel")]);
+        kb.push(vec![btn("⚙️ Админ-панель", "admin_panel")]);
     }
     let mut result = page(&text, kb);
     if !s(&raw["media"]).is_empty() {

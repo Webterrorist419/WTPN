@@ -29,7 +29,7 @@ pub async fn dashboard(app: &App, args: &[&str]) -> Result<Value> {
             title.push_str(&format!("\n<b>{id}</b> · {} · задач {} · ошибок {}",html(s(&m.spec["version"])),stats["waiting"],n(&stats["failed"])));
             if id.len()<=46{keys.push(vec![btn(&format!("{} {id}",if active{"☑"}else{"☐"}),&format!("admin_modules:{id}:{}",if active{0}else{1}))]);}
         }
-        keys.push(vec![btn("⬅️","admin_bot_settings")]);
+        keys.push(vec![btn("⬅️ Назад","admin_panel"),telegram::home(&state)]);
         Ok(page(&title,keys))
     }).await
 }

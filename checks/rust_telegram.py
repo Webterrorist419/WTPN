@@ -165,10 +165,42 @@ def run(executable, fixture):
             assert main["cmd_buy"]["style"] == "primary"
             assert "admin_panel" not in main
             update(2, 2, "admin_panel")
-            _, admin = screen(3, 1, "/admin")
-            assert "admin_users" in admin and "admin_payments" in admin
+            update(3, 1, "/admin")
+            dashboard = outgoing.get(timeout=10)[1]["reply_markup"]["inline_keyboard"]
+            assert [[b["callback_data"] for b in row] for row in dashboard] == [
+                ["admin_servers", "admin_payments"], ["admin_users", "admin_marketing"],
+                ["admin_bot_settings", "admin_modules"], ["cmd_back_main"]]
+            assert "admin_panel" in screen(746, 1, "admin_modules")[1]
+            _, marketing = screen(747, 1, "admin_marketing")
+            assert list(marketing) == ["admin_broadcast", "admin_refs", "admin_codes:promo",
+                                       "admin_codes:coupon", "admin_panel", "cmd_back_main"]
             _, settings = screen(4, 1, "admin_bot_settings")
-            assert "admin_pages" in settings
+            assert len(settings) <= 9
+            assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
+            assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
+            assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]
+            fields, switches = {22}, set()
+            for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_appearance",
+                                         "admin_cleanup:open","admin_ref_options","admin_coupons_auto"]):
+                if i < 5:
+                    assert section in settings
+                _, actions = screen(751+i, 1, section)
+                assert len(actions) <= 10
+                for target, button in actions.items():
+                    assert "_enabled" not in button["text"]
+                    if target.startswith("admin_cfg:open:"):
+                        fields.add(int(target.split(":")[-1]))
+                    if target.startswith("admin_flag:"):
+                        switches.add(int(target.split(":")[-1]))
+            assert fields == set(range(30)), fields
+            assert switches == {1, 2, 3, 4, 18}
+            assert "admin_web" in screen(758, 1, "admin_cfg:open:19")[1]
+            assert "admin_cleanup:open" in screen(759, 1, "admin_cfg:open:5")[1]
+            assert "admin_bot_settings" in screen(760, 1, "admin_flag:1")[1]
+            assert "admin_flag:1" in screen(761, 1, "admin_flag:1")[1]
+            assert "admin_pages" in screen(762, 1, "admin_appearance")[1]
+            assert "admin_pages:8" in screen(763, 1, "admin_pages")[1]
+            assert "admin_pages:0" in screen(764, 1, "admin_pages:8")[1]
             assert "Обычная" in settings["admin_sub_format"]["text"]
             assert "✅" in screen(740, 1, "admin_sub_format")[1]["admin_sub_format:standard"]["text"]
             for i in [741, 742]:
@@ -180,7 +212,7 @@ def run(executable, fixture):
             assert "✅" in screen(745, 1, "admin_sub_format:standard")[1]["admin_sub_format:standard"]["text"]
             assert "cmd_back_main" in screen(5, 2, "cmd_my_keys")[1]
             print("Telegram getMe, polling, /start, keyboard colors and admin isolation passed")
-            assert "admin_cfg:open:0" in screen(260,1,"admin_cfg:list")[1]
+            assert "admin_limits" in screen(260,1,"admin_cfg:list")[1]
             screen(261,1,"admin_cfg:open:10")
             def message(i,uid,text):
                 incoming.put({"update_id":i,"message":{"message_id":i,"from":{"id":uid},"chat":{"id":uid,"type":"private"},"text":text}})
@@ -209,9 +241,27 @@ def run(executable, fixture):
                 assert db.execute("SELECT status,assigned_admin_id FROM support_threads").fetchone()==("closed",1)
                 assert db.execute("SELECT count(*) FROM support_messages").fetchone()==(2,)
             print("Support ticket, exclusive assignment, reply, history and closure passed")
-            assert "admin_filters:0" in screen(200, 1, "admin_users")[1]
+            _, users = screen(200, 1, "admin_users")
+            assert {"admin_users:0:0", "admin_ticket:list", "admin_find", "admin_adduser"} <= users.keys()
+            assert not any(key.startswith("admin_user:") for key in users)
+            assert "admin_filters:0" in screen(765, 1, "admin_users:0:0")[1]
             assert "admin_filters:256" in screen(201, 1, "admin_filters:0")[1]
             assert "admin_users:0:64" in screen(202, 1, "admin_filters:64")[1]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.executemany("INSERT INTO users(telegram_id) VALUES(?)", [(9000+i,) for i in range(8)])
+                db.executemany("INSERT INTO tariff_groups(name) VALUES(?)", [(f"Page {i}",) for i in range(8)])
+            first_page = screen(767, 1, "admin_users:0:64")[1]
+            assert "admin_users:8:64" in first_page
+            second_page = screen(768, 1, "admin_users:8:64")[1]
+            assert "admin_users:0:64" in second_page
+            card = next(k for k in second_page if k.startswith("admin_user:"))
+            assert "admin_users:8:64" in screen(769, 1, card)[1]
+            assert "admin_groups:1" in screen(770, 1, "admin_groups")[1]
+            assert "admin_groups:0" in screen(771, 1, "admin_groups:1")[1]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("DELETE FROM users WHERE telegram_id BETWEEN 9000 AND 9007")
+                db.execute("DELETE FROM tariff_groups WHERE name LIKE 'Page %'")
+            print("Admin navigation, settings coverage and filtered page return passed")
             assert "admin_audience:2" in screen(203, 1, "admin_broadcast")[1]
             assert "admin_compose:3" not in screen(204, 1, "admin_audience:3")[1]
             assert "admin_compose:2" in screen(205, 1, "admin_audience:2")[1]
@@ -368,7 +418,8 @@ def run(executable, fixture):
             target = accounts[2]
             protected = accounts[1]
             assert f"admin_remove:{protected}" not in screen(152,1,f"admin_user:{protected}")[1]
-            assert "admin_monthly:1:1" in screen(220,1,"admin_groups")[1]
+            assert "admin_group:1" in screen(220,1,"admin_groups")[1]
+            assert "admin_monthly:1:1" in screen(766,1,"admin_group:1")[1]
             assert "admin_monthly:1:0" in screen(221,1,"admin_monthly:1:1")[1]
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
@@ -516,7 +567,7 @@ def run(executable, fixture):
             first=message(577,1,"20 | 14 | 500")
             last=outgoing.get(timeout=10)[1]
             assert "<pre>" in first["text"] and "<pre>" in last["text"] and max(len(d["text"]) for d in (first,last)) < 4096
-            assert "admin_codes:coupon:20" in screen(578,1,"admin_codes:coupon")[1]
+            assert "admin_codes:coupon:8" in screen(578,1,"admin_codes:coupon")[1]
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                 assert db.execute("SELECT COUNT(DISTINCT code) FROM promo_codes WHERE source='admin_generated' AND activation_limit=1 AND snapshot_lifetime_days=14 AND discount_percent=20").fetchone()==(500,)
             screen(579,1,"admin_addpromo:promo")

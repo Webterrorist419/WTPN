@@ -130,13 +130,14 @@ pub async fn handle(
     let back = btn("⬅️ К платежам", "admin_payments");
     if action == "admin_providers" {
         return db::run(&app.db, move |c| {
-            let mut list = vec![];
+            let mut methods = vec![];
             for &(id, _) in payment::PROVIDERS {
-                list.push(vec![btn(
+                methods.push(btn(
                     &format!("{} {}", mark(setting(c, &flag(id))? == "1"), label(id)),
                     &format!("admin_provider:{id}"),
-                )]);
+                ));
             }
+            let mut list: Vec<_> = methods.chunks(2).map(|row| row.to_vec()).collect();
             list.push(vec![back]);
             Ok(page("💳 Платёжные системы", list))
         })
@@ -246,6 +247,7 @@ pub async fn handle(
                     ),
                 ])
             }
+            list.push(vec![btn("🔔 Привязка и уведомления", "admin_ref_options")]);
             list.push(vec![btn("⬅️ Маркетинг", "admin_marketing")]);
             Ok(page("Реферальные вознаграждения", list))
         })

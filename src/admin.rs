@@ -5,13 +5,32 @@ use telegram::{btn, home, page, remember, translate};
 fn menu(app: &App, label: &str, mut items: Vec<Vec<Value>>, back: &str) -> Value {
     let mut row = vec![home(app)];
     if !back.is_empty() {
-        row.insert(0, btn("⬅️", back));
+        row.insert(0, btn("⬅️ Назад", back));
     }
     items.push(row);
     page(label, items)
 }
 fn line(label: &str, data: &str) -> Vec<Value> {
     vec![btn(label, data)]
+}
+// Only paginate the item rows. Commands such as "Add" and "Back" stay on every page.
+fn paginate(rows: &mut Vec<Vec<Value>>, route: &str, requested: i64) {
+    const SIZE: usize = 8;
+    let pages = rows.len().div_ceil(SIZE);
+    if pages <= 1 {
+        return;
+    }
+    let page = (requested.max(0) as usize).min(pages - 1);
+    rows.drain(..page * SIZE);
+    rows.truncate(SIZE);
+    let mut nav = vec![];
+    if page > 0 {
+        nav.push(btn("◀️ Ранее", &format!("{route}:{}", page - 1)));
+    }
+    if page + 1 < pages {
+        nav.push(btn("Далее ▶️", &format!("{route}:{}", page + 1)));
+    }
+    rows.push(nav);
 }
 fn name(row: &Value) -> String {
     row["name"]
@@ -149,7 +168,7 @@ async fn inbounds(app: &App, chat: i64, cmd: &[&str], previous: &Value) -> Resul
         &format!("admin_server:{id}"),
     ))
 }
-const FLAGS: &[&str] = &[
+pub(super) const FLAGS: &[&str] = &[
     "referral_enabled",
     "web_telegram_login_enabled",
     "web_recovery_email_enabled",
@@ -178,6 +197,11 @@ pub async fn handle(
     previous: Value,
 ) -> Result<Value> {
     require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+    let command = if matches!(command, "admin_cfg:list" | "admin_cfg") {
+        "admin_bot_settings"
+    } else {
+        command
+    };
     let args: Vec<_> = command.split(':').collect();
     let action = args[0];
     let arg = args.get(1).copied().unwrap_or("");
@@ -286,7 +310,15 @@ pub async fn handle(
     };
     if let Some((next, label)) = prompt {
         remember(app, chat, json!({"next":next})).await;
-        return Ok(menu(app, &label, vec![], back));
+        let parent = match action {
+            "admin_addserver" => "admin_servers".into(),
+            "admin_addtariff" => "admin_tariffs".into(),
+            "admin_addgroup" => "admin_groups".into(),
+            "admin_adduser" | "admin_find" => "admin_users".into(),
+            "admin_credit" => format!("admin_user:{id}"),
+            _ => format!("admin_tariff:{id}"),
+        };
+        return Ok(menu(app, &label, vec![], &parent));
     }
     if action == "admin_newserver" {
         require(previous["next"] == "admin_newserver", "access_denied")?;
@@ -326,7 +358,7 @@ pub async fn handle(
         let text=value.as_str();
         let mut buttons=vec![];
         let mut title:String;
-        let mut parent=back;
+        let mut parent=back.to_owned();
         let mut tab=args[0];
         let mut selected=id;
         let tx=c.transaction()?;
@@ -346,7 +378,16 @@ pub async fn handle(
                     _ => bail!(Fault("invalid_request")),
                 }
             },
-            "admin_flag"=>{let flag=FLAGS.get(id as usize).ok_or(Fault("invalid_request"))?;let on=setting(&tx,flag)?!="1";if *flag=="coupon_lapsed_enabled"{coupons::toggle(&tx,on)?;}else{set(&tx,flag,if on{"1"}else{"0"})?;}tab="admin_bot_settings";},
+            "admin_flag"=>{
+                let index=args.get(1).and_then(|v|v.parse::<usize>().ok()).ok_or(Fault("invalid_request"))?;
+                let flag=*FLAGS.get(index).ok_or(Fault("invalid_request"))?;
+                let on=setting(&tx,flag)?!="1";
+                if flag=="coupon_lapsed_enabled"{coupons::toggle(&tx,on)?;}else{set(&tx,flag,if on{"1"}else{"0"})?;}
+                tab=match index {
+                    1|2=>"admin_web",3|4=>"admin_coupons_auto",18=>"admin_notifications",
+                    _=>"admin_bot_settings",
+                };
+            },
             "admin_newgroup"=>{tx.execute("INSERT INTO tariff_groups(name) VALUES(?)",[text])?;tab="admin_groups";},
             "admin_newtariff"=>{
                 require(fields.len()==7,"invalid_request")?;
@@ -367,7 +408,7 @@ pub async fn handle(
             "admin_groupserver"=>{
                 let g=numeric(2);
                 if tx.execute("DELETE FROM server_groups WHERE server_id=? AND group_id=?",[id,g])?==0{tx.execute("INSERT INTO server_groups VALUES(?,?)",[id,g])?;}
-                tab="admin_server";
+                tab="admin_server_groups";
             },
             "admin_toggle_tariff"=>{tx.execute("UPDATE tariffs SET is_visible=1-is_visible WHERE id=? AND system_type IS NULL",[id])?;tab="admin_tariff";},
             "admin_tariffname"=>{tx.execute("UPDATE tariffs SET name=? WHERE id=? AND system_type IS NULL",params![text,id])?;tab="admin_tariff";},
@@ -376,7 +417,7 @@ pub async fn handle(
             "admin_newuser"=>{let tid=text.parse::<i64>()?;require((1..1i64<<52).contains(&tid),"invalid_request")?;require(one(&tx,"SELECT id FROM users WHERE telegram_id=?",[tid])?.is_null(),"conflict")?;selected=db::user(&tx,&json!({"id":tid}),"")?;tab="admin_user";},
             "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE merged_into_user_id IS NULL AND (telegram_id=?1 OR username=?2 COLLATE NOCASE OR '#'||id=?1 OR account_name=?1 COLLATE NOCASE OR EXISTS(SELECT 1 FROM vpn_keys k WHERE k.user_id=users.id AND (k.panel_email=?1 OR k.sub_id=?1 OR k.custom_name=?1 COLLATE NOCASE))) LIMIT 1",[text,text.trim_start_matches('@')])?["id"]);tab="admin_user";},
             "admin_ban"=>{tab="admin_user";},
-            "admin_monthly"=>{tx.execute("UPDATE tariff_groups SET monthly_traffic_reset_enabled=? WHERE id=?",params![numeric(2)==1,id])?;tab="admin_groups";},
+            "admin_monthly"=>{tx.execute("UPDATE tariff_groups SET monthly_traffic_reset_enabled=? WHERE id=?",params![numeric(2)==1,id])?;tab="admin_group";},
             "admin_amount"=>{
                 let delta=money(text)?;
                 let before=n(&one(&tx,"SELECT personal_balance FROM users WHERE id=?",[id])?["personal_balance"]);
@@ -395,21 +436,21 @@ pub async fn handle(
         }
         match tab{
             "admin_panel"=>{
-                parent="";
+                parent="".into();
                 let stats=one(&tx,"SELECT (SELECT count(*) FROM users WHERE merged_into_user_id IS NULL) AS users,(SELECT count(*) FROM vpn_keys) AS keys,(SELECT count(*) FROM payments WHERE status='paid') AS payments,(SELECT count(*) FROM servers WHERE is_active=1) AS servers",[])?;
-                title=format!("<b>WTPN</b>\n👥 {} · 🔑 {} · 💳 {} · 🖥 {}",stats["users"],stats["keys"],stats["payments"],stats["servers"]);
-                let mut main=vec![];
-                for (idx,cmd) in [(1,"admin_servers"),(2,"admin_payments"),(3,"admin_users"),(4,"admin_marketing"),(5,"admin_bot_settings")]{main.push(btn(&tr(&format!("admin_misc.admin_main_menu_kb.{idx}")),cmd));}
-                buttons.extend(main.chunks(2).map(|row|row.to_vec()));
-                buttons.push(line("💬 Поддержка","admin_ticket:list"));
+                title=format!("⚙️ <b>Админ-панель WTPN</b>\n\n🖥 Активных серверов — {}\n👥 Пользователей — {}\n🔑 Ключей — {}\n💳 Успешных оплат — {}",stats["servers"],stats["users"],stats["keys"],stats["payments"]);
+                for (i,commands) in [["admin_servers","admin_payments"],["admin_users","admin_marketing"],["admin_bot_settings","admin_modules"]].into_iter().enumerate(){
+                    buttons.push(commands.into_iter().enumerate().map(|(j,cmd)|btn(&tr(&format!("admin_misc.admin_main_menu_kb.{}",2*i+j+1)),cmd)).collect());
+                }
             },
             "admin_servers"=>{
                 title=tr("admin_misc.admin_main_menu_kb.1");
                 for row in rows(&tx,"SELECT id,name,is_active FROM servers ORDER BY id",[])?{buttons.push(line(&format!("{} {}",if row["is_active"]==1{"🟢"}else{"⚪"},name(&row)),&format!("admin_server:{}",row["id"])));}
+                paginate(&mut buttons,"admin_servers",id);
                 buttons.push(line(&tr("admin_servers.servers_list_kb.2"),"admin_addserver"));
             },
             "admin_server"=>{
-                parent="admin_servers";
+                parent="admin_servers".into();
                 let r=one(&tx,"SELECT name,host,port,panel_version,selected_inbound_ids,is_active,max_users FROM servers WHERE id=?",[id])?;
                 title=format!("<b>{}</b> · {}:{}\n3x-ui {} · {}",html(&name(&r)),html(s(&r["host"])),r["port"],html(s(&r["panel_version"])),html(s(&r["selected_inbound_ids"])));
                 title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
@@ -417,81 +458,111 @@ pub async fn handle(
                 buttons.push(line("🔄 Синхронизация и ноды",&format!("admin_sync:menu:{id}")));
                 buttons.push(vec![btn("Название",&format!("admin_field:srvname:{id}")),btn("Лимит",&format!("admin_field:capacity:{id}"))]);
                 buttons.push(line("⚙️ Подключение к панели",&format!("admin_field:connection:{id}")));
-                buttons.push(line("☑️ Inbound",&format!("admin_inbounds:{id}")));
+                buttons.push(line("☑️ Инбаунды",&format!("admin_inbounds:{id}")));
                 buttons.push(line(&tr(if r["is_active"]==1{"admin_servers.server_view_kb.2"}else{"admin_servers.server_view_kb.3"}),&format!("admin_toggle_server:{id}")));
-                for group in rows(&tx,"SELECT id,name,EXISTS(SELECT 1 FROM server_groups WHERE server_id=? AND group_id=tariff_groups.id) AS active FROM tariff_groups",[id])?{
+                buttons.push(line(&tr("admin_servers.server_view_kb.4"),&format!("admin_server_groups:{id}")));
+            },
+            "admin_server_groups"=>{
+                parent=format!("admin_server:{id}");
+                title="📂 Тарифные группы сервера".into();
+                for group in rows(&tx,"SELECT id,name,EXISTS(SELECT 1 FROM server_groups WHERE server_id=? AND group_id=tariff_groups.id) AS active FROM tariff_groups ORDER BY sort_order,id",[id])?{
                     buttons.push(line(&format!("{} 📂 {}",if group["active"]==1{"☑️"}else{"⬜"},name(&group)),&format!("admin_groupserver:{id}:{}",group["id"])));
                 }
+                paginate(&mut buttons,&format!("admin_server_groups:{id}"),if args[0]=="admin_groupserver" {0} else {numeric(2)});
             },
             "admin_payments"=>{
                 title=tr("admin_misc.admin_main_menu_kb.2");
                 buttons.push(line("💳 Платёжные системы","admin_providers"));
                 for (idx,item) in [(4,"admin_groups"),(5,"admin_tariffs"),(6,"admin_rates"),(7,"admin_trials")]{buttons.push(line(&tr(&format!("admin_payments.payments_menu_kb.{idx}")),item));}
-                buttons.push(line("⚙️","admin_bot_settings"));
+                buttons.push(line("🧾 Чеки ЮKassa для Telegram","admin_cfg:open:22"));
             },
             "admin_rates"=>{
-                parent="admin_payments";
+                parent="admin_payments".into();
                 title=setting(&tx,"base_currency")?;
                 buttons.push(line("✏️ Изменить курс","admin_rate_edit"));
                 for r in rows(&tx,"SELECT * FROM currency_rates",[])?{title.push_str(&format!("\n{} → {} · {}",s(&r["base_currency"]),s(&r["target_currency"]),s(&r["units_per_base"])));}
             },
             "admin_groups"=>{
-                parent="admin_payments";
+                parent="admin_payments".into();
                 title=tr("admin_payments.payments_menu_kb.4");
-                title.push_str("\nСбрасывать трафик 1-го числа для выбранных групп");
-                for r in rows(&tx,"SELECT id,name,monthly_traffic_reset_enabled,subscription_parent_group_id FROM tariff_groups ORDER BY sort_order",[])?{
-                    let active=r["monthly_traffic_reset_enabled"]==1;
-                    let gid=n(&r["id"]);
-                    if let Some(parent)=r["subscription_parent_group_id"].as_i64(){title.push_str(&format!("\n#{gid} → #{parent}"));}
-                    buttons.push(line(&format!("{} #{} · {}",if active{"✅"}else{"⬜"},r["id"],name(&r)),&format!("admin_monthly:{}:{}",r["id"],if active{0}else{1})));
-                    buttons.push(vec![btn("Название",&format!("admin_field:groupname:{gid}")),btn("Связать",&format!("admin_field:parent:{gid}")),btn("Порядок",&format!("admin_field:groupsort:{gid}"))]);
+                for r in rows(&tx,"SELECT id,name FROM tariff_groups ORDER BY sort_order,id",[])?{
+                    buttons.push(line(&format!("📂 #{} · {}",r["id"],name(&r)),&format!("admin_group:{}",r["id"])));
                 }
-                buttons.push(line("➕ 📂","admin_addgroup"));
+                paginate(&mut buttons,"admin_groups",id);
+                buttons.insert(0,line(&tr("admin_groups.groups_list_kb.1"),"admin_addgroup"));
+            },
+            "admin_group"=>{
+                parent="admin_groups".into();
+                let group=one(&tx,"SELECT name,monthly_traffic_reset_enabled,subscription_parent_group_id FROM tariff_groups WHERE id=?",[id])?;
+                require(!group.is_null(),"not_found")?;
+                title=format!("📂 <b>{}</b> · #{id}",html(&name(&group)));
+                if let Some(g)=group["subscription_parent_group_id"].as_i64(){title.push_str(&format!("\nРодительская группа — #{g}"));}
+                let active=group["monthly_traffic_reset_enabled"]==1;
+                buttons.push(line(&tr("admin_groups.group_view_kb.1").replace("{p0}",if active{"🟢"}else{"⚪"}),&format!("admin_monthly:{id}:{}",if active{0}else{1})));
+                buttons.push(line(&tr("admin_groups.group_view_kb.2"),&format!("admin_field:parent:{id}")));
+                buttons.push(vec![btn("✏️ Название",&format!("admin_field:groupname:{id}")),btn("↕️ Порядок",&format!("admin_field:groupsort:{id}"))]);
             },
             "admin_tariffs"|"admin_trials"|"admin_pick"=>{
-                parent="admin_payments";
+                parent="admin_payments".into();
+                if tab=="admin_pick"{parent=format!("admin_user:{id}");}
                 title=tr(if tab=="admin_trials"{"admin_payments.payments_menu_kb.7"}else{"admin_payments.payments_menu_kb.5"});
                 for r in rows(&tx,"SELECT id,name,price_minor FROM tariffs WHERE is_deleted=0 AND system_type IS NULL ORDER BY display_order,id",[])?{
                     let data=match tab{"admin_trials"=>format!("admin_settrial:{}",r["id"]),"admin_pick"=>format!("admin_grant:{id}:{}",r["id"]),_=>format!("admin_tariff:{}",r["id"])};
                     buttons.push(line(&format!("{} · {}",name(&r),payment::amount(n(&r["price_minor"]),"RUB")),&data));
                 }
-                if tab=="admin_trials"{buttons.push(vec![btn("⏸","admin_trialoff"),btn(&setting(&tx,"trial_usage_scope")?,"admin_scope")]);}
+                if tab=="admin_pick" {
+                    paginate(&mut buttons,&format!("admin_pick:{id}"),numeric(2));
+                } else {
+                    paginate(&mut buttons,tab,if tab==args[0]{id}else{0});
+                }
+                if tab=="admin_trials"{buttons.push(vec![btn("⏸ Отключить","admin_trialoff"),btn(if setting(&tx,"trial_usage_scope")?=="once_per_user"{"Раз на пользователя"}else{"Раз на группу"},"admin_scope")]);}
                 if tab=="admin_tariffs"{buttons.push(line(&tr("admin_tariffs.tariffs_list_kb.1"),"admin_addtariff"));}
             },
             "admin_tariff"=>{
-                parent="admin_tariffs";
+                parent="admin_tariffs".into();
                 let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[id])?;
                 title=format!("{} · {} {}\n{} {} · {} GB · {} IP",html(&name(&t)),payment::amount(n(&t["price_minor"]),"RUB"),setting(&tx,"base_currency")?,t["duration_value"].as_i64().unwrap_or(n(&t["duration_days"])),s(&t["duration_unit"]),t["traffic_limit_gb"],t["max_ips"]);
                 title.push_str(&format!("\nГруппа #{} · {}\n{}",t["group_id"],if t["activation_mode"]=="first_use"{"С первого подключения"}else{"С момента покупки"},html(s(&t["description"]))));
                 for group in [[("Срок","term"),("Трафик","quota"),("Устройства","devices")],[("Описание","desc"),("Группа","groupid"),("Порядок","position")]]{
                     buttons.push(group.into_iter().map(|(label,key)|btn(label,&format!("admin_field:{key}:{id}"))).collect());
                 }
-                buttons.push(vec![btn("✏️",&format!("admin_editname:{id}")),btn("💳",&format!("admin_editprice:{id}"))]);
+                buttons.push(vec![btn("✏️ Название",&format!("admin_editname:{id}")),btn("💳 Цена",&format!("admin_editprice:{id}"))]);
                 buttons.push(line(&tr(if t["is_visible"]==1{"admin_tariffs.tariff_view_kb.2"}else{"admin_tariffs.tariff_view_kb.3"}),&format!("admin_toggle_tariff:{id}")));
-                buttons.push(line("🗑",&format!("admin_confirmdel:{id}")));
+                buttons.push(line("🗑 Удалить тариф",&format!("admin_confirmdel:{id}")));
             },
-            "admin_confirmdel"=>{title="🗑️ ?".into();buttons.push(line("✅",&format!("admin_deletetariff:{id}")));},
+            "admin_confirmdel"=>{parent=format!("admin_tariff:{id}");title="Удалить тариф?".into();buttons.push(line("✅ Да, удалить",&format!("admin_deletetariff:{id}")));},
+            "admin_users" if args.len()==1=>{
+                title=tr("admin_misc.admin_main_menu_kb.3");
+                let total:i64=tx.query_row("SELECT count(*) FROM users WHERE merged_into_user_id IS NULL",[],|r|r.get(0))?;
+                buttons.push(line(&tr("admin_users.users_menu_kb.1").replace("{p0}",&total.to_string()),"admin_users:0:0"));
+                buttons.push(line(&tr("admin_users.users_menu_kb.2"),"admin_find"));
+                buttons.push(line("➕ Добавить пользователя","admin_adduser"));
+                buttons.push(line("💬 Обращения в поддержку","admin_ticket:list"));
+            },
             "admin_users"|"admin_filters"=>{
                 let filters=tab=="admin_filters";
                 let mask=u16::try_from(if filters{id}else{numeric(2)})?;
                 (title,buttons)=audience::directory(app,&tx,filters,mask,id)?;
-                if filters {parent="admin_users";}
+                parent=if filters {format!("admin_users:0:{mask}")}else{"admin_users".into()};
             },
             "admin_user"=>{
-                parent="admin_users";
+                let from_list=args[0]=="admin_user" && args.len()>=4;
+                parent=if from_list {format!("admin_users:{}:{}",numeric(2),numeric(3))} else {"admin_users".into()};
                 let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned,is_bot_blocked,referral_coefficient FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
                 require(!u.is_null(),"not_found")?;
                 title=format!("#{} · {} @{}\n💳 {} {}",u["id"],u["telegram_id"],html(s(&u["username"])),payment::amount(n(&u["personal_balance"]),"RUB"),setting(&tx,"base_currency")?);
                 if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
                 if u["is_bot_blocked"]==1{title.push_str("\n⛔ Пользователь заблокировал бота");}
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=? ORDER BY id DESC",[selected])?{
-                    buttons.push(line(&format!("🔑 #{} · {} · {}",k["id"],s(&k["custom_name"]),k["expires_at"].as_str().unwrap_or("∞")),&format!("admin_k:card:{selected}:{}",k["id"])));
+                    buttons.push(line(&format!("🔑 #{} · {} · {}",k["id"],k["custom_name"].as_str().filter(|v|!v.is_empty()).unwrap_or("Подписка"),k["expires_at"].as_str().unwrap_or("∞")),&format!("admin_k:card:{selected}:{}",k["id"])));
                 }
-                buttons.push(line("➕ Выдать индивидуальную подписку",&format!("admin_k:issue:{selected}:0")));
+                let route=if from_list {format!("admin_user:{selected}:{}:{}",numeric(2),numeric(3))}else{format!("admin_user:{selected}")};
+                paginate(&mut buttons,&route,if from_list {numeric(4)} else if args[0]=="admin_user"{numeric(2)}else{0});
+                buttons.push(vec![btn("➕ По тарифу",&format!("admin_pick:{selected}")),btn("➕ Свой ключ",&format!("admin_k:issue:{selected}:0"))]);
+                let mut account=line("💰 Баланс",&format!("admin_credit:{selected}"));
+                if n(&u["telegram_id"])>0{account.push(btn("💬 Переписка",&format!("admin_ticket:list:{selected}:0")));}
+                buttons.push(account);
                 buttons.push(line(&format!("Реферальный коэффициент ×{}",u["referral_coefficient"]),&format!("admin_k:coefficient:{selected}:0")));
-                buttons.push(line(&tr("admin_users.user_view_kb.1"),&format!("admin_pick:{selected}")));
-                buttons.push(line("💰 ±",&format!("admin_credit:{selected}")));
-                if n(&u["telegram_id"])>0{buttons.push(line("💬 Переписка",&format!("admin_ticket:list:{selected}:0")));}
                 if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {
                     buttons.push(line("🗑 Удалить аккаунт",&format!("admin_remove:{selected}")));
                 }
@@ -499,30 +570,34 @@ pub async fn handle(
             },
             "admin_marketing"=>{
                 title=tr("admin_misc.admin_main_menu_kb.4");
-                buttons.push(line("👥 Реферальная программа","admin_refs"));
-                for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_bot_settings"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
+                for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_refs"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
             "admin_sub_format"=>{
-                parent="admin_bot_settings";
+                parent="admin_bot_settings".into();
                 let current=subscriptions::Format::current(&tx)?;
                 title=format!("<b>Формат подписки · {}</b>\n\nВыбор действует для всех пользователей при следующем запросе ссылки. Пересоздавать ключи не нужно.\n\nДля JSON включите JSON-подписки в 3x-ui на каждом сервере. Иначе ссылка на нём будет недоступна.",current.label());
+                let mut choices=vec![];
                 for (format, value) in [(subscriptions::Format::Standard,"standard"),(subscriptions::Format::Json,"json")] {
                     let mark=if format==current {"✅ "} else {""};
-                    buttons.push(line(&format!("{mark}{}",format.label()),&format!("admin_sub_format:{value}")));
+                    choices.push(btn(&format!("{mark}{}",format.label()),&format!("admin_sub_format:{value}")));
                 }
+                buttons.push(choices);
             },
             "admin_bot_settings"=>{
-                buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));
                 title=tr("admin_misc.admin_main_menu_kb.5");
-                buttons.push(line("📝 Страницы","admin_pages"));
-                buttons.push(line("🧩 Расширения","admin_modules"));
-                buttons.push(line("⚙️ Устройства, сроки, уведомления и оформление","admin_cfg:list"));
+                buttons.push(line(&tr("admin_settings.bot_settings_kb.2"),"admin_web"));
+                buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));
+                buttons.push(line("📱 Устройства и сроки","admin_limits"));
+                buttons.push(line("🔔 Уведомления","admin_notifications"));
+                buttons.push(line("✏️ Тексты и кнопки","admin_appearance"));
                 buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
-                buttons.push(line("📦 Создать резервную копию","admin_backup"));
-                for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
+                buttons.push(line(&tr("admin_settings.bot_settings_kb.3"),"admin_backup"));
+            },
+            "admin_web"|"admin_limits"|"admin_notifications"|"admin_appearance"|"admin_coupons_auto"|"admin_ref_options"=>{
+                (title,parent,buttons)=controls::section(&tx,tab)?;
             },
             _=>bail!(Fault("action_unavailable"))
         }
-        tx.commit()?;Ok(menu(app,&title,buttons,parent))
+        tx.commit()?;Ok(menu(app,&title,buttons,&parent))
     }).await
 }

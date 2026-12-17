@@ -4,7 +4,7 @@ use rand::Rng;
 use telegram::{btn, page, remember};
 const BAD: &str = "invalid_request";
 const STALE: &str = "action_unavailable";
-const PER_PAGE: i64 = 20;
+const PER_PAGE: i64 = 8;
 fn number(text: &str, min: i64, max: i64) -> Result<i64> {
     let x = text.parse::<i64>().map_err(|_| Fault(BAD))?;
     require((min..=max).contains(&x), BAD)?;
@@ -86,6 +86,7 @@ fn list(c: &Connection, kind: &str, start: i64) -> Result<Value> {
     let mut kb = vec![vec![btn("➕ Создать", &format!("admin_addpromo:{kind}"))]];
     if kind == "coupon" {
         kb.push(vec![btn("🎟 Сгенерировать партию", "admin_coupon_batch")]);
+        kb.push(vec![btn("⚙️ Автоматические купоны", "admin_coupons_auto")]);
     }
     let mut items = rows(
         c,
