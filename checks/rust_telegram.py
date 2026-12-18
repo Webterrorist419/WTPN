@@ -303,12 +303,12 @@ def run(executable, fixture):
             assert list(marketing) == ["admin_broadcast", "admin_refs", "admin_codes:promo",
                                        "admin_codes:coupon", "admin_panel", "cmd_back_main"]
             _, settings = screen(4, 1, "admin_bot_settings")
-            assert len(settings) <= 9
+            assert len(settings) <= 10
             assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
             assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
             assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]
             fields, switches = {22}, set()
-            for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_appearance",
+            for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_telegram",
                                          "admin_cleanup:open","admin_ref_options","admin_coupons_auto","admin_addons"]):
                 if i < 5:
                     assert section in settings
@@ -328,7 +328,9 @@ def run(executable, fixture):
             assert "admin_flag:1" in screen(761, 1, "admin_flag:1")[1]
             appearance = screen(762, 1, "admin_appearance")[1]
             assert "admin_pages" not in appearance and "Редактор страниц" not in str(appearance)
-            assert "admin_cfg:open:10" in appearance
+            assert "admin_edit_texts" in settings
+            assert list(appearance)==["admin_text:"+k for k in ("main","help","prepayment","key_delivery","news","support")]+["admin_bot_settings"]
+            assert "admin_cfg:open:10" in screen(1150,1,"admin_telegram")[1]
             assert "Обычная" in settings["admin_sub_format"]["text"]
             assert "✅" in screen(740, 1, "admin_sub_format")[1]["admin_sub_format:standard"]["text"]
             for i in [741, 742]:
@@ -418,6 +420,48 @@ def run(executable, fixture):
                 assert "недоступно" in text.lower(), text
             assert screen(217,2,"/start")[1]["cmd_my_keys"] == main["cmd_my_keys"]
             print("Retired editor actions rejected and user menu preserved")
+            # Only six fixed choices. Telegram input retains message formatting and media.
+            _,items=screen(1151,1,"admin_edit_texts")
+            assert items==appearance
+            for i,key in enumerate(["main","help","prepayment","key_delivery"]):
+                name="admin_text:"+key
+                assert name+":help" in screen(1152+i*2,1,name)[1]
+                assert "%user_name%" in screen(1153+i*2,1,name+":help")[0]
+            screen(1160,1,"admin_text:main")
+            def posted(i,**content):
+                incoming.put({"update_id":i,"message":{"message_id":i,"from":{"id":1},"chat":{"id":1,"type":"private"},**content}})
+                return outgoing.get(timeout=10)
+            preview=posted(1161,text="🌐 Hi %telegram_id% <test>",entities=[{"type":"bold","offset":3,"length":2}])[1]
+            assert "<b>Hi</b>" in preview["text"] and "&lt;test&gt;" in preview["text"],preview
+            assert "<b>Hi</b> 2 " in screen(1162,2,"/start")[0]
+            method,preview=posted(1163,photo=[{"file_id":"small"},{"file_id":"large"}])
+            assert method=="sendPhoto" and preview["photo"]=="large" and "<b>Hi</b>" in preview["caption"]
+            method,preview=posted(1164,text="Hello %user_name%")
+            assert method=="sendPhoto" and preview["photo"]=="large"
+            assert "Hello " in screen(1165,1,"admin_text:main:remove")[0]
+            assert "Hello " in screen(1166,2,"/start")[0]
+            screen(1167,1,"admin_text:key_delivery")
+            assert "QR" in posted(1168,video={"file_id":"demo"})[1]["text"]
+            screen(1169,1,"admin_text:news:url")
+            assert "Проверьте" in message(1170,1,"javascript:void(0)")["text"]
+            assert "https://example.org/news" in message(1171,1,"https://example.org/news")["text"]
+            screen(1172,1,"admin_text:news:name")
+            message(1173,1,"Updates")
+            def help_links(i):
+                update(i,2,"/help")
+                body=outgoing.get(timeout=10)[1]
+                return {b["text"]:b["url"] for row in body["reply_markup"]["inline_keyboard"] for b in row if "url" in b}
+            assert help_links(1174)["📢 Updates"]=="https://example.org/news"
+            screen(1175,1,"admin_text:news:hide")
+            assert "📢 Updates" not in help_links(1176)
+            screen(1177,1,"admin_text:news:show")
+            screen(1178,1,"admin_text:support:url")
+            message(1179,1,"https://example.org/support")
+            links=help_links(1180)
+            assert "https://example.org/support" in links.values() and "📢 Updates" in links
+            assert "недоступно" in screen(1181,1,"admin_text:balance_topup_amount")[0].lower()
+            print("Fixed texts, formatting, attachments and Help link controls passed")
+
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
                     auth = Path(os.environ["QA_XUI_TOKEN_FILE"]).read_text().split(":", 1)[1].strip()

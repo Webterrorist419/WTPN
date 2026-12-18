@@ -1,6 +1,7 @@
 mod currency;
 mod form;
 mod server_add;
+mod texts;
 use crate::*;
 use std::collections::BTreeSet;
 use telegram::{btn, home, page, remember, translate};
@@ -213,6 +214,11 @@ pub async fn handle(
         )
     ) {
         return currency::handle(app, chat, command, message, previous).await;
+    }
+    if matches!(command, "admin_edit_texts" | "admin_appearance")
+        || command.starts_with("admin_text:")
+    {
+        return texts::handle(app, chat, command, message, previous).await;
     }
     form::handle(app, chat, command, message, previous).await
 }
@@ -591,11 +597,12 @@ async fn dispatch(
                 buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));
                 buttons.push(line("📱 Устройства и сроки","admin_limits"));
                 buttons.push(line("🔔 Уведомления","admin_notifications"));
-                buttons.push(line("✏️ Тексты и кнопки","admin_appearance"));
+                buttons.push(line(&tr("admin_settings.bot_settings_kb.5"),"admin_edit_texts"));
+                buttons.push(line("⚙️ Параметры Telegram","admin_telegram"));
                 buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.3"),"admin_backup"));
             },
-            "admin_addons"|"admin_web"|"admin_limits"|"admin_notifications"|"admin_appearance"|"admin_coupons_auto"|"admin_ref_options"=>{
+            "admin_addons"|"admin_web"|"admin_limits"|"admin_notifications"|"admin_telegram"|"admin_coupons_auto"|"admin_ref_options"=>{
                 (title,parent,buttons)=controls::section(&tx,tab)?;
             },
             _=>bail!(Fault("action_unavailable"))

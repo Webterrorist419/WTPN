@@ -125,7 +125,7 @@ fn field_parent(index: usize) -> &'static str {
         0 | 2 | 3 | 7 => "admin_limits",
         1 | 11 | 12 => "admin_notifications",
         4..=6 => "admin_cleanup:open",
-        8..=10 | 13 | 28 => "admin_appearance",
+        8..=10 | 13 | 28 => "admin_telegram",
         14..=18 => "admin_coupons_auto",
         19..=21 => "admin_web",
         22 => "admin_payments",
@@ -166,7 +166,7 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
             "admin_bot_settings",
             &[(1, "Вход через Telegram"), (2, "Восстановление по почте")],
         ),
-        "admin_appearance" => ("✏️ Тексты и кнопки", "admin_bot_settings", &[]),
+        "admin_telegram" => ("⚙️ Параметры Telegram", "admin_bot_settings", &[]),
         "admin_coupons_auto" => (
             "🎫 Автоматические купоны",
             "admin_codes:coupon",
@@ -581,7 +581,7 @@ async fn compose(
             .await?;
             return Ok(page(
                 "✅ Клавиатура сохранена.",
-                vec![vec![btn("⬅️ Назад", "admin_appearance")]],
+                vec![vec![btn("⬅️ Назад", "admin_telegram")]],
             ));
         }
     }
@@ -640,7 +640,7 @@ async fn compose(
             ]);
         }
     }
-    kb.push(vec![btn("❌ Отмена", "admin_appearance")]);
+    kb.push(vec![btn("❌ Отмена", "admin_telegram")]);
     remember(
         app,
         chat,

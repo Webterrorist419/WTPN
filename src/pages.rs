@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use telegram::{btn, page};
 
 // Existing installations may have per-button overrides in SQLite.
-fn page_buttons(row: &Value) -> Vec<Value> {
+pub(crate) fn page_buttons(row: &Value) -> Vec<Value> {
     let mut layout =
         serde_json::from_str::<Vec<Value>>(s(&row["buttons_default"])).unwrap_or_default();
     let edits = serde_json::from_str::<Vec<Value>>(s(&row["buttons_custom"])).unwrap_or_default();
