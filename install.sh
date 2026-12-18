@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0
+default_release=rust-v0.1.1
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -111,6 +111,7 @@ $owner
 server {
 $(listen_lines 80)
     server_name $source;
+    if (\$host != "$source") { return 421; }
     location ^~ /.well-known/acme-challenge/ { root $challenge; }
     location / { $fallback }
 }
@@ -120,6 +121,7 @@ CONF
 server {
 $(listen_lines '443 ssl')
     server_name $source;
+    if (\$host != "$source") { return 421; }
     ssl_certificate $cert;
     ssl_certificate_key $key;
     ssl_protocols TLSv1.2 TLSv1.3;
@@ -379,12 +381,33 @@ remove_instance() {
     systemctl daemon-reload
     printf 'Удалён экземпляр %s\n' "$name"
 }
+valid_site_host(){
+    local domain=$1
+    [[ ${#domain} -le 253 && $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]
+}
 web_menu(){
     local selected=$1 host mode first second v4 v6 default6='-'
-    read -rp 'Домен сайта и Mini App без https:// (Enter — пропустить) > ' host || return 0
-    [[ -n $host ]] || return 0
-    [[ $host =~ ^[a-z0-9][a-z0-9.-]*[.][a-z]{2,63}$ && $host != *..* ]] || { printf 'Некорректный домен\n'; return 1; }
-    read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " mode || return 0
+    while true; do
+        read -rp '🌐 Ваш домен сайта и Mini App (Enter — пропустить) > ' host || return 0
+        [[ -n $host ]] || return 0
+        host=${host,,}
+        host=${host#https://}
+        host=${host%/}
+        valid_site_host "$host" && break
+        printf 'Введите свой домен без пути и порта, например vpn.example.org.\n'
+    done
+    printf 'Сайт и Mini App будут использовать https://%s\n' "$host"
+    cat <<'WTPN_TLS'
+╭────────────────────────────────────────────╮
+│  🔐  Настройка HTTPS                       │
+├────────────────────────────────────────────┤
+│   1  🌐  Внешний HTTPS-прокси              │
+│   2  📁  Свои файлы PEM                    │
+│   3  🔒  Let's Encrypt                     │
+│   0  🚪  Назад                             │
+╰────────────────────────────────────────────╯
+WTPN_TLS
+    read -rp 'Способ подключения > ' mode || return 0
     case $mode in
         1) run_action web "$selected" "$host" external; return ;;
         2|3) ;;
@@ -415,7 +438,31 @@ web_menu(){
 menu() {
     local choice action name selected source tmp lang admins token port
     while true; do
-        printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу\n12) Удалить один экземпляр  13) Удалить все экземпляры  0) Выход\n'
+        cat <<'WTPN_MENU'
+
+╭────────────────────────────────────────────╮
+│  🚀  WTPN   ·   Управление ботами          │
+├────────────────────────────────────────────┤
+│   1  📦  Установить экземпляр              │
+│   2  📋  Список и статус                   │
+│   3  🟢  Запустить                         │
+│   4  🔴  Остановить                        │
+│   5  🔄  Перезапустить                     │
+│   6  📜  Журнал                            │
+├────────────────────────────────────────────┤
+│   7  🌐  Домен сайта и Mini App            │
+│   8  🌙  Отключить сайт                    │
+├────────────────────────────────────────────┤
+│   9  📥  Обновить                          │
+│  10  🕒  Откатить обновление               │
+│  11  💾  Восстановить базу                 │
+├────────────────────────────────────────────┤
+│  12  🧹  Удалить один экземпляр            │
+│  13  🚨  Удалить все экземпляры            │
+├────────────────────────────────────────────┤
+│   0  🚪  Выход                             │
+╰────────────────────────────────────────────╯
+WTPN_MENU
         list_instances
         read -rp 'Действие > ' choice || return 0
         case $choice in
@@ -619,7 +666,7 @@ if [[ $action == web || $action == web-off || $action == restore-db ]]; then
         cp -- "$source" "$work/db"
     else
         if [[ $action == web ]]; then
-            [[ $source =~ ^[a-z0-9][a-z0-9.-]*[.][a-z]{2,63}$ && $source != *..* ]] || fail "Укажите домен HTTPS"
+            valid_site_host "$source" || fail "Укажите домен HTTPS"
             new_origin="https://$source"
         else
             new_origin=off
@@ -749,7 +796,7 @@ for _ in {1..60}; do
             apply_proxy || { printf 'Ошибка настройки HTTPS, восстанавливаю экземпляр\n' >&2; false; }
         fi
         trap - ERR
-        if [[ $mode == --apply-web ]]; then
+        if [[ $mode == --apply-web || $action == restore-db || $action == upgrade ]]; then
             runuser -u "$account" -- "./$prefix" --publish-menu || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
         fi
         printf 'Служба %s запущена. Порт %s\n' "$unit" "$port"

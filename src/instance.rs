@@ -102,16 +102,37 @@ pub fn with_web(file: &Path, dest: &Path, url: &str) -> Result<()> {
     config::private_write(dest, &serde_json::to_vec_pretty(&cfg)?)
 }
 
+pub fn sync_origin(c: &Connection, cfg: &Config) -> Result<()> {
+    let origin = cfg
+        .web_origin
+        .as_deref()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    set(
+        c,
+        "web_enabled",
+        if cfg.web_origin.is_some() { "1" } else { "0" },
+    )?;
+    set(c, "web_public_origin", origin)
+}
+
+pub fn cabinet_url<'a>(origin: &'a str, value: &'a str) -> &'a str {
+    if url::Url::parse(value).is_ok_and(|v| {
+        v.origin().ascii_serialization() == origin
+            && v.username().is_empty()
+            && v.password().is_none()
+    }) {
+        value
+    } else {
+        origin
+    }
+}
+
 pub fn apply(c: &mut Connection, cfg: &Config, port: u16) -> Result<()> {
     validate(cfg)?;
     let tx = c.transaction()?;
     let enabled = cfg.web_origin.is_some();
-    set(&tx, "web_enabled", if enabled { "1" } else { "0" })?;
-    set(
-        &tx,
-        "web_public_origin",
-        cfg.web_origin.as_deref().unwrap_or(""),
-    )?;
+    sync_origin(&tx, cfg)?;
     set(&tx, "web_listen_host", "127.0.0.1")?;
     set(&tx, "web_listen_port", &port.to_string())?;
     set(&tx, "web_trusted_proxies", "[\"127.0.0.1/32\"]")?;
@@ -179,5 +200,32 @@ fn explicit_web_setup_preserves_buttons() -> Result<()> {
     assert_eq!(setting(&c, "web_enabled")?, "0");
     assert!(origin("http://test.example").is_err());
     assert!(origin("https://test.example/account").is_err());
+    Ok(())
+}
+
+#[test]
+fn restored_site_is_local_to_this_instance() -> Result<()> {
+    let c = db::open(Path::new(":memory:"), "ru")?;
+    let mut cfg: Config = serde_json::from_str(include_str!("../rust-config.example.json"))?;
+    set(&c, "web_enabled", "1")?;
+    set(&c, "web_public_origin", "https://former.example")?;
+    sync_origin(&c, &cfg)?;
+    assert_eq!(setting(&c, "web_public_origin")?, "");
+    assert_eq!(setting(&c, "web_enabled")?, "0");
+    let site = "https://site.example";
+    cfg.web_origin = Some(site.into());
+    sync_origin(&c, &cfg)?;
+    assert_eq!(setting(&c, "web_public_origin")?, site);
+    assert_eq!(
+        cabinet_url(site, "https://site.example/path"),
+        "https://site.example/path"
+    );
+    for old in [
+        "https://former.example",
+        "https://site.example.other.example",
+        "https://site.example@other.example",
+    ] {
+        assert_eq!(cabinet_url(site, old), site);
+    }
     Ok(())
 }

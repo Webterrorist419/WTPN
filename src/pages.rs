@@ -592,7 +592,8 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                     }
                 }
                 "web_app" => {
-                    if value.starts_with("https://") && app.ui.is_some() {
+                    if app.ui.is_some() {
+                        let value = instance::cabinet_url(&app.origin, &value);
                         group.push(json!({"text":label,"web_app":{"url":value}}));
                     }
                 }

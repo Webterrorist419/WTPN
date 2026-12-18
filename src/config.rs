@@ -159,8 +159,15 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
         .parent()
         .and_then(Path::parent)
         .map(|root| root.join("instance.json"));
+    let mut web_origin = None;
     let web_port = if let Some(path) = metadata.filter(|p| p.is_file() && !p.is_symlink()) {
         let meta: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        // Only migrate a hostname recorded by the local instance manager.
+        if let Some(host) = meta["web"]["domain"].as_str().filter(|v| !v.is_empty()) {
+            let url = format!("https://{}", host.to_ascii_lowercase());
+            crate::instance::origin(&url)?;
+            web_origin = Some(url);
+        }
         Some(
             meta["port"]
                 .as_u64()
@@ -181,7 +188,7 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
         telegram_api: urls("TELEGRAM_API_URL", "https://api.telegram.org")?,
         telegram_oauth: urls("TELEGRAM_OAUTH_URL", "https://oauth.telegram.org")?,
         smtp,
-        web_origin: None,
+        web_origin,
         web_port,
     };
     ensure!(

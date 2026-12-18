@@ -75,6 +75,8 @@ for phase in acme pem; do
     fi
     if [[ $phase == pem ]]; then
         for ipaddr in "${probes[@]}"; do
+            status=$(curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -sS --cacert "$work/cert" -H 'Host: unrelated.invalid' -o /dev/null -w '%{http_code}' https://test.invalid:34270/health)
+            [[ $status == 421 ]]
             curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -fs --cacert "$work/cert" -H 'X-Forwarded-For: 192.0.2.1' https://test.invalid:34270/health | grep -Fxq 'test.invalid / https / '
         done
     fi

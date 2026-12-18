@@ -208,14 +208,14 @@ async fn main() -> Result<()> {
     }
     let mut conn = db::open(&cfg.database, &cfg.language)?;
     let lang = setting(&conn, "installation_language")?;
+    // A restored database may belong to another installation.
     let origin = cfg
         .web_origin
-        .clone()
-        .unwrap_or(setting(&conn, "web_public_origin")?)
+        .as_deref()
+        .unwrap_or_default()
         .trim_end_matches('/')
-        .to_string();
-    let enabled = cfg.web_origin.is_some()
-        || (args != ["--apply-web"] && setting(&conn, "web_enabled")? == "1");
+        .to_owned();
+    let enabled = cfg.web_origin.is_some();
     let port = cfg
         .web_port
         .unwrap_or(setting(&conn, "web_listen_port")?.parse().unwrap_or(18764));
@@ -243,6 +243,10 @@ async fn main() -> Result<()> {
     };
     if args == ["--apply-web"] {
         instance::apply(&mut conn, &cfg, port)?;
+    } else if args == ["--check-installed"] {
+        let tx = conn.transaction()?;
+        instance::sync_origin(&tx, &cfg)?;
+        tx.commit()?;
     }
     let modules = modules::load()?;
     provider::register(&conn, &modules)?;
