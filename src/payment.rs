@@ -69,6 +69,58 @@ pub fn scale(currency: &str) -> u32 {
 pub fn amount(minor: i64, currency: &str) -> String {
     Decimal::new(minor, scale(currency)).to_string()
 }
+/// Telegram presentation only. The ledger, invoices and payment quotes keep their own currency.
+pub struct DisplayCurrency {
+    pub base: String,
+    pub code: String,
+    rate: Decimal,
+}
+impl DisplayCurrency {
+    pub fn load(c: &Connection) -> Result<Self> {
+        let target = setting(c, "telegram_display_currency")?;
+        Self::for_code(c, &target)
+    }
+    pub fn for_code(c: &Connection, target: &str) -> Result<Self> {
+        let base = setting(c, "base_currency")?;
+        if matches!(target, "RUB" | "USD") && target != base {
+            let row = one(
+                c,
+                "SELECT units_per_base FROM currency_rates WHERE base_currency=? AND target_currency=?",
+                params![base, target],
+            )?;
+            if let Ok(rate) = s(&row["units_per_base"]).parse::<Decimal>()
+                && rate > Decimal::ZERO
+            {
+                return Ok(Self {
+                    base,
+                    code: target.into(),
+                    rate,
+                });
+            }
+        }
+        Ok(Self {
+            code: base.clone(),
+            base,
+            rate: Decimal::ONE,
+        })
+    }
+    pub fn show(&self, minor: i64, source: &str) -> String {
+        if source == self.base
+            && self.code != source
+            && let Some(v) = Decimal::new(minor, scale(source)).checked_mul(self.rate)
+            && let Some(units) = v
+                .checked_mul(Decimal::from(100))
+                .and_then(|v| v.round().to_i64())
+            && (minor == 0 || units != 0)
+        {
+            return format!("{} {}", amount(units, &self.code), self.code);
+        }
+        format!("{} {}", amount(minor, source), source)
+    }
+    pub fn balance(&self, minor: i64) -> String {
+        self.show(minor, &self.base)
+    }
+}
 pub fn parse_amount(input: &str, cur: &str) -> Option<i64> {
     let value = input.trim().replace(',', ".");
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {

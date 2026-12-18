@@ -29,7 +29,7 @@ fn expand(text: &str, values: &BTreeMap<String, String>) -> String {
     })
     .to_string()
 }
-fn money(v: &Value) -> String {
+fn historical_money(v: &Value) -> String {
     format!(
         "{} {}",
         payment::amount(n(&v["payable_amount_minor"]), s(&v["base_currency"])),
@@ -90,6 +90,8 @@ fn key_vars(k: &Value, texts: &Value) -> BTreeMap<String, String> {
     vars
 }
 pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) -> Result<Value> {
+    let display = payment::DisplayCurrency::load(c)?;
+    let money = |v: &Value| display.show(n(&v["payable_amount_minor"]), s(&v["base_currency"]));
     let user = one(c, "SELECT * FROM users WHERE id=?", [uid])?;
     let chat = n(&user["telegram_id"]);
     let kid = n(&ctx["kid"]);
@@ -194,14 +196,8 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 let paid = n(&user["personal_balance"]).max(0).min(due);
                 if paid > 0 {
                     view = "payment_method_select_surcharge";
-                    vars.insert(
-                        "payment_balance_deduct".into(),
-                        format!("{} {base}", payment::amount(paid, base)),
-                    );
-                    vars.insert(
-                        "payment_remaining".into(),
-                        format!("{} {base}", payment::amount(due - paid, base)),
-                    );
+                    vars.insert("payment_balance_deduct".into(), display.show(paid, base));
+                    vars.insert("payment_remaining".into(), display.show(due - paid, base));
                     prefix = "surcharge";
                 }
             }
@@ -292,7 +288,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                         "• {} · {} · {}",
                         s(&p["created_at"]),
                         html(s(&p["payment_type"])),
-                        money(p)
+                        historical_money(p)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -383,11 +379,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         ("user_registered_at", s(&user["created_at"]).into()),
         (
             "user_balance",
-            format!(
-                "{} {}",
-                payment::amount(n(&user["personal_balance"]), &setting(c, "base_currency")?),
-                setting(c, "base_currency")?
-            ),
+            display.balance(n(&user["personal_balance"])),
         ),
         (
             "ключ_для_копирования",

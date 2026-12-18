@@ -346,6 +346,10 @@ pub(super) async fn handle(
             text.push_str("\n\n⚠️ Проверьте значение.");
         }
         text.push_str(&format!("\n\n<b>{}</b>\n{}", f.label(), f.hint()));
+        if matches!(f, Price | Rate) {
+            let base = db::run(&app.db, |c| setting(c, "base_currency")).await?;
+            text.push_str(&format!("\nОсновная валюта — {base}."));
+        }
         if !matches!(f, Unit | Activation | Group | Parent) {
             next = Some(cb("text"));
         }

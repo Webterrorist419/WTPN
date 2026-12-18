@@ -66,9 +66,9 @@ fn offers(c: &Connection, uid: i64, kid: i64) -> Result<Vec<Value>> {
     Ok(list)
 }
 
-fn description(seed: &Value, q: &Value) -> String {
+fn description(display: &payment::DisplayCurrency, seed: &Value, q: &Value) -> String {
     let base = s(&q["currency"]);
-    let amount = payment::amount(n(&q["price"]), base);
+    let amount = display.show(n(&q["price"]), base);
     let item = if q["kind"] == "device" {
         format!("📱 +{}", s(&seed["addon.device"]))
     } else {
@@ -78,14 +78,15 @@ fn description(seed: &Value, q: &Value) -> String {
             s(&seed["addon.gb"])
         )
     };
-    format!("{item} · {amount} {base}")
+    format!("{item} · {amount}")
 }
 pub fn buttons(c: &Connection, seed: &Value, uid: i64, kid: i64) -> Result<Vec<Vec<Value>>> {
+    let display = payment::DisplayCurrency::load(c)?;
     Ok(offers(c, uid, kid)?
         .iter()
         .map(|q| {
             vec![btn(
-                &description(seed, q),
+                &description(&display, seed, q),
                 &format!("extra:{kid}:{}", s(&q["kind"])),
             )]
         })
@@ -143,14 +144,14 @@ pub async fn handle(
     };
     match *action {
         "extra" => {
-            let (options,balance)=db::run(&app.db,move |c|Ok((offers(c,uid,kid)?,n(&one(c,"SELECT personal_balance FROM users WHERE id=?",[uid])?["personal_balance"])))).await?;
+            let (display,options,balance)=db::run(&app.db,move |c|Ok((payment::DisplayCurrency::load(c)?,offers(c,uid,kid)?,n(&one(c,"SELECT personal_balance FROM users WHERE id=?",[uid])?["personal_balance"])))).await?;
             let q = options
                 .iter()
                 .find(|q| q["kind"] == *value)
                 .ok_or(Fault(BAD))?;
             let base = s(&q["currency"]);
             if balance < n(&q["price"]) {
-                let money = |v| format!("{} {base}", payment::amount(v, base));
+                let money = |v| display.show(v, base);
                 let title = s(&seed["page.balance_insufficient.text"])
                     .replace("%payment_balance%", &money(balance))
                     .replace("%payment_amount%", &money(n(&q["price"])));
@@ -165,7 +166,7 @@ pub async fn handle(
             let confirm = format!("charge:{kid}:{}", token(12));
             remember(app, chat, json!({"confirm":confirm,"quote":q})).await;
             Ok(page(
-                &html(&description(seed, q)),
+                &html(&description(&display, seed, q)),
                 vec![vec![btn(s(&seed["addon.pay"]), &confirm)], back("key")],
             ))
         }

@@ -720,6 +720,8 @@ def run(executable, fixture):
             _,keys=screen(1001,1,f"admin_field:term:{tariff}")
             screen(1002,1,next(k for k in keys if k.endswith(":pick:hour")))
             assert "✅" in click_form(1004,message(1003,1,"12"),"save")["text"]
+            assert "admin_currency" in screen(1020,1,"admin_payments")[1]
+            assert "задайте курс" in screen(1021,1,"admin_currency:USD")[0]
             screen(1005,1,"admin_rate_edit")
             message(1006,1,"USD")
             click_form(1008,message(1007,1,"0.01"),"save")
@@ -750,6 +752,10 @@ def run(executable, fixture):
             for idx,price in enumerate(["12,50","5","25"]):
                 screen(820+2*idx,1,f"admin_cfg:open:{idx+30}")
                 message(821+2*idx,1,price)
+            assert "✅ USD" in screen(1022,1,"admin_currency:USD")[1]["admin_currency:USD"]["text"]
+            assert "2.00 USD" in screen(1023,1,f"admin_tariff:{tariff}")[0]
+            assert "1.00 USD" in screen(1024,1,f"admin_user:{uid}")[0]
+            assert "USD" in screen(1025,87654,"cmd_my_keys")[1][f"extra:{kid}:device"]["text"]
             home=screen(830,87654,"/start")[1]
             assert "cmd_buy" not in home and "cmd_trial" not in home
             for idx,kind in enumerate(["device","traffic"]):
@@ -775,6 +781,10 @@ def run(executable, fixture):
             assert fixture.devices and "Alpha" in title
             confirm=next(x for x in options if x.startswith("unlink:"))
             assert action not in screen(853,87654,confirm)[1] and not fixture.devices
+            assert "✅ RUB" in screen(1026,1,"admin_currency:RUB")[1]["admin_currency:RUB"]["text"]
+            assert "62.50 RUB" in screen(1027,1,f"admin_user:{uid}")[0]
+            assert "199.90 RUB" in screen(1028,1,f"admin_tariff:{tariff}")[0]
+            print("RUB/USD display, missing rate and original balance debits passed")
             print("Single card, paid quota and device, confirmation replay and HWID removal passed")
             mail_test(work)
             server_setup_test(work,fixture)
