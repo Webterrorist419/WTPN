@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.11
+default_release=rust-v0.1.0-beta.12
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -18,13 +18,98 @@ check_certificate(){
     key=$(openssl pkey -in "$private" -passin pass: -pubout) || return 1
     [[ -n $pub && $pub == "$key" ]]
 }
+local_ip(){
+    local family=$1 value=$2 bits=32
+    if [[ $family == 6 ]]; then
+        [[ $value == *:* && $value =~ ^[0-9A-Fa-f:]+$ ]] || return 1
+        bits=128
+    else
+        [[ $value =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    fi
+    ip -o "-$family" addr show to "$value/$bits" 2>/dev/null |
+        awk '!/ tentative | dadfailed / && !found {split($4,a,"/"); print a[1]; found=1} END{exit !found}'
+}
+prepare_listeners(){
+    local bind family ipaddr dns
+    listeners=()
+    probes=()
+    dns=$(timeout 5 getent ahosts "$source" 2>/dev/null | awk '$2=="STREAM" && !seen[$1]++ {print $1}') || dns=
+    for family in 4 6; do
+        if [[ $family == 4 ]]; then bind=$ipv4; else bind=$ipv6; fi
+        if [[ $bind != '-' && $bind != '*' ]]; then
+            bind=$(local_ip "$family" "$bind") || { printf 'IPv%s не назначен этому серверу или указан неверно.\n' "$family" >&2; return 1; }
+        fi
+        local matched=no
+        while read -r ipaddr; do
+            [[ -n $ipaddr ]] || continue
+            if [[ $family == 4 && $ipaddr == *:* ]] || [[ $family == 6 && $ipaddr != *:* ]]; then continue; fi
+            if [[ $bind == '-' ]]; then
+                printf 'Для %s найден IPv%s %s, но IPv%s отключён. Проверьте DNS.\n' "$source" "$family" "$ipaddr" "$family" >&2
+                continue
+            fi
+            if [[ $bind != '*' && $bind != "$ipaddr" ]]; then
+                printf 'DNS %s указывает на %s. Выбран %s. Проверьте DNS или проброс портов.\n' "$source" "$ipaddr" "$bind" >&2
+            fi
+            if [[ $bind == '*' ]] && local_ip "$family" "$ipaddr" >/dev/null; then
+                if [[ $family == 6 ]]; then ipaddr="[$ipaddr]"; fi
+                probes+=("$ipaddr")
+                matched=yes
+            fi
+        done <<< "$dns"
+        [[ $bind != '-' ]] || continue
+        if [[ $bind == '*' ]]; then
+            if [[ $family == 4 ]]; then
+                listeners+=('0.0.0.0')
+                [[ $matched == yes ]] || probes+=('127.0.0.1')
+            else
+                listeners+=('[::]')
+                [[ $matched == yes ]] || probes+=('[::1]')
+            fi
+        else
+            if [[ $family == 6 ]]; then bind="[$bind]"; fi
+            listeners+=("$bind")
+            probes+=("$bind")
+        fi
+    done
+    (( ${#listeners[@]} )) || { printf 'Нужен хотя бы один адрес сайта.\n' >&2; return 1; }
+}
+listen_lines(){
+    local bind
+    for bind in "${listeners[@]}"; do printf '    listen %s:%s;\n' "$bind" "$1"; done
+}
+probe_site(){
+    local scheme=$1 number=$2 path=$3 expected=$4 addr attempt body status
+    for addr in "${probes[@]}"; do
+        for attempt in 1 2 3 4 5; do
+            status=$(curl -ksS --noproxy '*' --resolve "$source:$number:$addr" --max-time 4 \
+                -o "$work/check-response" -w '%{http_code}' "$scheme://$source:$number/$path" 2>/dev/null) || status=000
+            if [[ $status == 200 ]]; then
+                body=$(head -c 8192 "$work/check-response")
+                if [[ $scheme == http && $body == "$expected" ]] || [[ $scheme == https && $body == *'"ready":true'* ]]; then break; fi
+            fi
+            if (( attempt == 5 )); then
+                printf 'Проверка %s через %s:%s не прошла (HTTP %s). Проверьте listen, server_name и перенаправления nginx.\n' "$source" "$addr" "$number" "$status" >&2
+                return 1
+            fi
+            sleep 0.4
+        done
+    done
+}
+probe_acme(){
+    local dir=$challenge/.well-known/acme-challenge file result=0
+    file=$(mktemp "$dir/wtpn-check-XXXXXXXXXXXX") || return 1
+    printf '%s' "${file##*/}" > "$file" && chmod 644 "$file" &&
+        probe_site http "${1:-80}" ".well-known/acme-challenge/${file##*/}" "${file##*/}" || result=1
+    rm -f -- "$file"
+    return "$result"
+}
 proxy_config(){
     local cert=${1:-} key=${2:-} fallback='return 404;'
     if [[ -n $cert ]]; then fallback="return 308 https://$source\$request_uri;"; fi
     cat <<CONF
 $owner
 server {
-    listen 80;
+$(listen_lines 80)
     server_name $source;
     location ^~ /.well-known/acme-challenge/ { root $challenge; }
     location / { $fallback }
@@ -33,7 +118,7 @@ CONF
     [[ -n $cert ]] || return 0
     cat <<CONF
 server {
-    listen 443 ssl;
+$(listen_lines '443 ssl')
     server_name $source;
     ssl_certificate $cert;
     ssl_certificate_key $key;
@@ -70,6 +155,7 @@ tls_preflight(){
     done
     [[ $tls_mode != external ]] || return 0
     local packages=(nginx openssl)
+    if ! command -v ip >/dev/null; then packages+=(iproute2); fi
     case "$tls_mode" in
         pem) [[ -f $pem && -f $pkey ]] || fail "Нужны полная цепочка сертификата PEM и ключ" ;;
         acme)
@@ -79,12 +165,13 @@ tls_preflight(){
     esac
     local tool
     for tool in "${packages[@]}"; do
-        if ! command -v "$tool" >/dev/null; then
+        if [[ $tool == iproute2 ]] || ! command -v "$tool" >/dev/null; then
             apt-get update
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
             break
         fi
     done
+    prepare_listeners || fail "Проверьте адреса сайта"
     if [[ $tls_mode == pem ]]; then
         check_certificate "$source" "$pem" "$pkey" || fail "Проверьте домен, срок и соответствие закрытого ключа сертификату"
         install -m600 -- "$pem" "$work/chain"
@@ -138,14 +225,17 @@ apply_proxy(){
     else
         local client
         client=$(command -v lego) || return 1
+        [[ ! -L $challenge/.well-known && ! -L $challenge/.well-known/acme-challenge ]] || return 1
+        install -d -m755 "$challenge/.well-known" "$challenge/.well-known/acme-challenge" || return 1
         proxy_config > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
+        probe_acme || return 1
         cert=$secure/certificates/$source.crt
         key=$secure/certificates/$source.key
         local opts=(--accept-tos --email "$email" --domains "$source" --path "$secure" --http --http.webroot "$challenge")
         if [[ -s $cert && -s $key ]]; then
-            "$client" "${opts[@]}" renew --days 30 || return 1
+            (umask 022; "$client" "${opts[@]}" renew --days 30) || return 1
         else
-            "$client" "${opts[@]}" run || return 1
+            (umask 022; "$client" "${opts[@]}" run) || return 1
         fi
         cat > "$work/renew" <<UNIT
 $owner
@@ -154,7 +244,7 @@ Description=Renew WTPN certificate ($name)
 After=network-online.target nginx.service
 [Service]
 Type=oneshot
-UMask=0077
+UMask=0022
 ExecStart=$client ${opts[*]} renew --days 30
 ExecStartPost=/usr/sbin/nginx -t
 ExecStartPost=/usr/bin/systemctl reload nginx
@@ -175,7 +265,7 @@ UNIT
     fi
     check_certificate "$source" "$cert" "$key" || return 1
     proxy_config "$cert" "$key" > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
-    curl -kfsS --noproxy '*' --resolve "$source:443:127.0.0.1" --retry 4 --retry-connrefused --max-time 6 "https://$source/health" | grep -q '"ready":true'
+    probe_site https 443 health ""
 }
 # END native HTTPS helpers
 run_action() {
@@ -289,8 +379,41 @@ remove_instance() {
     systemctl daemon-reload
     printf 'Удалён экземпляр %s\n' "$name"
 }
+web_menu(){
+    local selected=$1 host mode first second v4 v6 default6='-'
+    read -rp 'Домен сайта и Mini App без https:// (Enter — пропустить) > ' host || return 0
+    [[ -n $host ]] || return 0
+    [[ $host =~ ^[a-z0-9][a-z0-9.-]*[.][a-z]{2,63}$ && $host != *..* ]] || { printf 'Некорректный домен\n'; return 1; }
+    read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " mode || return 0
+    case $mode in
+        1) run_action web "$selected" "$host" external; return ;;
+        2|3) ;;
+        *) return 0 ;;
+    esac
+    if command -v ip >/dev/null; then
+        printf 'Адреса сервера\n'
+        ip -o addr show scope global | awk '{split($4,a,"/");print "  " $2 "  " a[1]}'
+    fi
+    timeout 5 getent ahosts "$host" | awk '$2=="STREAM" && !seen[$1]++ {print "DNS  " $1}' || :
+    if grep -q . /proc/net/if_inet6 2>/dev/null; then default6='*'; fi
+    printf 'Если на том же IP уже работают сайты с listen 80 и 443 без IP, используйте * для совместной работы.\n'
+    printf 'Введите локальный IP без маски и скобок. * — все адреса семейства, - — отключить.\n'
+    read -rp 'IPv4 сайта [*] > ' v4 || return 0
+    read -rp "IPv6 сайта [$default6] > " v6 || return 0
+    v4=${v4:-'*'}
+    v6=${v6:-$default6}
+    if [[ $mode == 2 ]]; then
+        read -rp 'Полная цепочка сертификата > ' first || return 0
+        read -rp 'Закрытый ключ > ' second || return 0
+        run_action web "$selected" "$host" pem "$first" "$second" "$v4" "$v6"
+    else
+        read -rp 'Адрес электронной почты > ' first || return 0
+        read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " second || return 0
+        if [[ $second == ДА ]]; then run_action web "$selected" "$host" acme "$first" --accept-tos "$v4" "$v6"; fi
+    fi
+}
 menu() {
-    local choice action name selected source tmp lang admins token port host
+    local choice action name selected source tmp lang admins token port
     while true; do
         printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу\n12) Удалить один экземпляр  13) Удалить все экземпляры  0) Выход\n'
         list_instances
@@ -344,22 +467,16 @@ menu() {
                 trap 'rm -f -- "$tmp"' EXIT
                 printf '{"bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_port":%s}\n' "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
                 unset token
-                run_action install "$name" "$source" "$tmp" || :
-                rm -f -- "$tmp"; trap - EXIT ;;
+                if run_action install "$name" "$source" "$tmp"; then
+                    rm -f -- "$tmp"; trap - EXIT
+                    web_menu "wtpn/$name" || :
+                else
+                    rm -f -- "$tmp"; trap - EXIT
+                fi ;;
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
                 run_action "$action" "$selected" || : ;;
-            7) read -rp 'Домен без https:// > ' host
-               read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " action
-               case $action in
-                    1) run_action web "$selected" "$host" external || : ;;
-                    2) read -rp 'Полная цепочка сертификата > ' source
-                       read -rp 'Закрытый ключ > ' tmp
-                       run_action web "$selected" "$host" pem "$source" "$tmp" || : ;;
-                    3) read -rp 'Адрес электронной почты > ' source
-                       read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " action
-                       if [[ $action == ДА ]]; then run_action web "$selected" "$host" acme "$source" --accept-tos || :; fi ;;
-               esac ;;
+            7) web_menu "$selected" || : ;;
             8) run_action web-off "$selected" || : ;;
             9) read -rp "Тег или каталог с архивом [$default_release] > " source
                source=${source:-$default_release}
@@ -435,6 +552,9 @@ email=${5:-}
 consent=${6:-}
 pem=${5:-}
 pkey=${6:-}
+ipv4=${7:-'*'}
+ipv6=${8:--}
+if [[ $action == web && $# -lt 8 ]] && grep -q . /proc/net/if_inet6 2>/dev/null; then ipv6='*'; fi
 for file in "$root" "$folder" "$service" "$folder/app" "$folder/app/config.py" "$folder/app/web_runtime" "$folder/data" "$folder/data/vpn_bot.db" "$folder/instance.json" "$folder/web_runtime" "$folder/rust-config.json" "$folder/$prefix" "$folder/$prefix.new" "$previous" "$previous/LAST"; do
     [[ ! -L $file ]] || fail "Символическая ссылка в пути установки"
 done

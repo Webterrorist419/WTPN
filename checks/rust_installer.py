@@ -43,6 +43,19 @@ def main():
         def run(inputs):
             return subprocess.run(["bash","-c",code], env=env, input=inputs, cwd=tmp,
                                   text=True, capture_output=True, check=True, timeout=10)
+        # Exercise the actual menu without starting a bot or contacting an issuer.
+        original = code
+        code = code[:code.index("run_action() {")] + """
+run_action(){ printf 'ACTION %s\\n' "$*"; }
+""" + code[code.index("instance_service() {"):]
+        setup = run("1\nnewbot\n\nru\n123\n\n123:test\nen.example.org\n3\n192.0.2.1\n2001:db8::1\nadmin@example.org\nДА\n0\n")
+        assert "ACTION web wtpn/newbot en.example.org acme admin@example.org --accept-tos 192.0.2.1 2001:db8::1" in setup.stdout, setup
+        change = run("7\n1\nen.example.org\n2\n-\n2001:db8::2\n/fullchain.pem\n/key.pem\n0\n")
+        assert "ACTION web wtpn/alpha en.example.org pem /fullchain.pem /key.pem - 2001:db8::2" in change.stdout, change
+        assert "ACTION web" not in run("7\n1\n\n0\n").stdout
+        assert "ACTION web wtpn/alpha en.example.org external" in run("7\n1\nen.example.org\n1\n0\n").stdout
+        print("Website IP prompts on install and reconfiguration passed")
+        code = original
         result = run("5\n2\n12\n1\nwrong\n13\nno\n0\n")
         assert " 1. alpha" in result.stdout and " 2. beta" in result.stdout
         assert " 3. legacy" in result.stdout

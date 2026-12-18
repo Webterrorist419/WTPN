@@ -10,7 +10,30 @@ cleanup(){
 trap cleanup EXIT
 # shellcheck disable=SC1090
 source <(sed -n '/^# BEGIN native HTTPS helpers/,/^# END native HTTPS helpers/p' install.sh)
-export source=test.invalid challenge=$work/acme port=34268 owner='# YadrenoVPN test'
+export source=localhost challenge=$work/acme port=34268 owner='# YadrenoVPN test'
+chmod 755 "$work"
+install -d -m755 "$challenge/.well-known/acme-challenge"
+declare -a listeners probes
+export ipv4='*' ipv6='*'
+prepare_listeners
+[[ $(listen_lines 80) == $'    listen 0.0.0.0:80;\n    listen [::]:80;' ]]
+ipv4=-
+ipv6=-
+if prepare_listeners 2>/dev/null; then exit 1; fi
+ipv4=127.0.0.1
+prepare_listeners
+[[ $(listen_lines 80) == '    listen 127.0.0.1:80;' ]]
+if local_ip 4 '127.0.0.1;invalid' || local_ip 6 '2001:db8::dead'; then exit 1; fi
+if grep -q '00000000000000000000000000000001 ' /proc/net/if_inet6; then
+    ipv4=-
+    ipv6=::1
+    prepare_listeners
+    [[ $(listen_lines 80) == '    listen [::1]:80;' ]]
+    ipv4=127.0.0.1
+    prepare_listeners
+    [[ ${#listeners[@]} == 2 && ${#probes[@]} == 2 ]]
+fi
+source=test.invalid
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test.invalid -addext "subjectAltName=DNS:test.invalid" -keyout "$work/key" -out "$work/cert" 2>/dev/null
 openssl genrsa -out "$work/other" 2048 2>/dev/null
 check_certificate "$source" "$work/cert" "$work/key"
@@ -29,12 +52,34 @@ http {
     include $work/vhost.conf;
 }
 NGINX
+# Competing default host redirects all unknown requests, including IPv6.
+{
+    echo 'server {'
+    listen_lines '34269 default_server'
+    # shellcheck disable=SC2016
+    echo '    server_name other.invalid; return 301 https://other.invalid$request_uri; }'
+} > "$work/default.conf"
+sed -i "/include .*vhost.conf/i\    include $work/default.conf;" "$work/nginx.conf"
 for phase in acme pem; do
     if [[ $phase == acme ]]; then proxy_config; else proxy_config "$work/cert" "$work/key"; fi |
-        sed -e 's/listen 80;/listen 127.0.0.1:34269;/' -e 's/listen 443 ssl;/listen 127.0.0.1:34270 ssl;/' > "$work/vhost.conf"
+        sed -e 's/:80;/:34269;/' -e 's/:443 ssl;/:34270 ssl;/' > "$work/vhost.conf"
     nginx -t -c "$work/nginx.conf" -p "$work"
+    nginx -c "$work/nginx.conf" -p "$work" &
+    pid=$!
+    probe_acme 34269
+    if [[ $phase == acme ]]; then
+        source=other.invalid
+        if probe_acme 34269 2>"$work/redirect"; then exit 1; fi
+        grep -q 'HTTP 301' "$work/redirect"
+        source=test.invalid
+    fi
+    if [[ $phase == pem ]]; then
+        for ipaddr in "${probes[@]}"; do
+            curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -fs --cacert "$work/cert" -H 'X-Forwarded-For: 192.0.2.1' https://test.invalid:34270/health | grep -Fxq 'test.invalid / https / '
+        done
+    fi
+    kill -QUIT "$pid"
+    wait "$pid"
+    pid=
 done
-nginx -c "$work/nginx.conf" -p "$work" &
-pid=$!
-curl --retry 4 --retry-connrefused --retry-delay 1 --max-time 5 --resolve test.invalid:34270:127.0.0.1 --noproxy '*' -fs --cacert "$work/cert" -H 'X-Forwarded-For: 192.0.2.1' https://test.invalid:34270/health | grep -Fxq 'test.invalid / https / '
-echo 'TLS, hostname, private key, ACME config and proxy checks passed'
+echo "ACME and TLS without redirection passed on ${probes[*]}"
