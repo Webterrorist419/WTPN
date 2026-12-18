@@ -29,7 +29,7 @@ fn expand(text: &str, values: &BTreeMap<String, String>) -> String {
     })
     .to_string()
 }
-fn historical_money(v: &Value) -> String {
+fn money(v: &Value) -> String {
     format!(
         "{} {}",
         payment::amount(n(&v["payable_amount_minor"]), s(&v["base_currency"])),
@@ -90,8 +90,6 @@ fn key_vars(k: &Value, texts: &Value) -> BTreeMap<String, String> {
     vars
 }
 pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) -> Result<Value> {
-    let display = payment::DisplayCurrency::load(c)?;
-    let money = |v: &Value| display.show(n(&v["payable_amount_minor"]), s(&v["base_currency"]));
     let user = one(c, "SELECT * FROM users WHERE id=?", [uid])?;
     let chat = n(&user["telegram_id"]);
     let kid = n(&ctx["kid"]);
@@ -196,11 +194,18 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 let paid = n(&user["personal_balance"]).max(0).min(due);
                 if paid > 0 {
                     view = "payment_method_select_surcharge";
-                    vars.insert("payment_balance_deduct".into(), display.show(paid, base));
-                    vars.insert("payment_remaining".into(), display.show(due - paid, base));
+                    vars.insert(
+                        "payment_balance_deduct".into(),
+                        format!("{} {base}", payment::amount(paid, base)),
+                    );
+                    vars.insert(
+                        "payment_remaining".into(),
+                        format!("{} {base}", payment::amount(due - paid, base)),
+                    );
                     prefix = "surcharge";
                 }
             }
+            let epoch = payment::currency_epoch(c)?;
             for m in t["payment_methods"].as_array().unwrap() {
                 let method = s(&m["id"]);
                 if method == "balance"
@@ -213,7 +218,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 } else {
                     format!("btn_intent_provider_{method}")
                 };
-                action.insert(id, format!("{prefix}:{kid}:{sid}:{method}"));
+                action.insert(id, format!("{prefix}:{kid}:{sid}:{method}{epoch}"));
             }
             action.insert("btn_intent_cancel".into(), "cmd_buy".into());
         }
@@ -288,7 +293,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                         "• {} · {} · {}",
                         s(&p["created_at"]),
                         html(s(&p["payment_type"])),
-                        historical_money(p)
+                        money(p)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -379,7 +384,11 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         ("user_registered_at", s(&user["created_at"]).into()),
         (
             "user_balance",
-            display.balance(n(&user["personal_balance"])),
+            format!(
+                "{} {}",
+                payment::amount(n(&user["personal_balance"]), &setting(c, "base_currency")?),
+                setting(c, "base_currency")?
+            ),
         ),
         (
             "ключ_для_копирования",
@@ -430,11 +439,12 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         let amount = format!("{} {base}", payment::amount(nominal, &base));
         vars.insert("payment_nominal".into(), amount.clone());
         vars.insert("payment_amount".into(), amount);
+        let epoch = payment::currency_epoch(c)?;
         for m in payment::methods(c, false, true)? {
             let method = s(&m["id"]);
             action.insert(
                 format!("btn_intent_provider_{method}"),
-                format!("fund:{nominal}:{method}"),
+                format!("fund:{nominal}:{method}{epoch}"),
             );
         }
         action.insert("btn_intent_cancel".into(), "cmd_balance_topup".into());

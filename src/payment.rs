@@ -59,6 +59,19 @@ pub fn methods(c: &Connection, site: bool, topup: bool) -> Result<Vec<Value>> {
     }
     Ok(list)
 }
+// Bind Telegram payment buttons to the accounting period in which they were rendered.
+pub fn currency_epoch(c: &Connection) -> Result<String> {
+    let id = c.query_row(
+        "SELECT COALESCE(MAX(id),0) FROM base_currency_switches",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
+    Ok(if id == 0 {
+        String::new()
+    } else {
+        format!("~{id}")
+    })
+}
 pub fn scale(currency: &str) -> u32 {
     match currency {
         "XTR" => 0,
@@ -68,58 +81,6 @@ pub fn scale(currency: &str) -> u32 {
 }
 pub fn amount(minor: i64, currency: &str) -> String {
     Decimal::new(minor, scale(currency)).to_string()
-}
-/// Telegram presentation only. The ledger, invoices and payment quotes keep their own currency.
-pub struct DisplayCurrency {
-    pub base: String,
-    pub code: String,
-    rate: Decimal,
-}
-impl DisplayCurrency {
-    pub fn load(c: &Connection) -> Result<Self> {
-        let target = setting(c, "telegram_display_currency")?;
-        Self::for_code(c, &target)
-    }
-    pub fn for_code(c: &Connection, target: &str) -> Result<Self> {
-        let base = setting(c, "base_currency")?;
-        if matches!(target, "RUB" | "USD") && target != base {
-            let row = one(
-                c,
-                "SELECT units_per_base FROM currency_rates WHERE base_currency=? AND target_currency=?",
-                params![base, target],
-            )?;
-            if let Ok(rate) = s(&row["units_per_base"]).parse::<Decimal>()
-                && rate > Decimal::ZERO
-            {
-                return Ok(Self {
-                    base,
-                    code: target.into(),
-                    rate,
-                });
-            }
-        }
-        Ok(Self {
-            code: base.clone(),
-            base,
-            rate: Decimal::ONE,
-        })
-    }
-    pub fn show(&self, minor: i64, source: &str) -> String {
-        if source == self.base
-            && self.code != source
-            && let Some(v) = Decimal::new(minor, scale(source)).checked_mul(self.rate)
-            && let Some(units) = v
-                .checked_mul(Decimal::from(100))
-                .and_then(|v| v.round().to_i64())
-            && (minor == 0 || units != 0)
-        {
-            return format!("{} {}", amount(units, &self.code), self.code);
-        }
-        format!("{} {}", amount(minor, source), source)
-    }
-    pub fn balance(&self, minor: i64) -> String {
-        self.show(minor, &self.base)
-    }
 }
 pub fn parse_amount(input: &str, cur: &str) -> Option<i64> {
     let value = input.trim().replace(',', ".");
@@ -488,7 +449,12 @@ pub fn confirmed(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
 }
 fn cancel(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
     let tx = c.transaction()?;
-    let v = order(&tx, uid, id)?;
+    cancel_in(&tx, uid, id)?;
+    tx.commit()?;
+    Ok(())
+}
+pub(crate) fn cancel_in(tx: &Connection, uid: i64, id: &str) -> Result<()> {
+    let v = order(tx, uid, id)?;
     if v["status"] == "canceled" {
         return Ok(());
     }
@@ -496,13 +462,13 @@ fn cancel(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
         v["status"] == "pending"
             && v["provider_confirmed_at"].is_null()
             && v["provider_status"] != "succeeded"
-            && settlement::completed(&tx, id, "purpose")?.is_none()
+            && settlement::completed(tx, id, "purpose")?.is_none()
             && v["origin_extension_id"].is_null(),
         "order_unavailable",
     )?;
     let amount = n(&v["balance_deduct_minor"]);
-    if amount > 0 && v["payment_type"] != "demo" && settlement::debited(&tx, &v)? {
-        balance(&tx, uid, amount, s(&v["base_currency"]), id)?;
+    if amount > 0 && v["payment_type"] != "demo" && settlement::debited(tx, &v)? {
+        balance(tx, uid, amount, s(&v["base_currency"]), id)?;
     }
     tx.execute(
         "UPDATE payments SET status='canceled',cancellation_source='local' WHERE order_id=?",
@@ -512,7 +478,7 @@ fn cancel(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
         "UPDATE promo_redemptions SET status='canceled' WHERE order_id=? AND status='reserved'",
         [id],
     )?;
-    tx.commit()?;
+
     Ok(())
 }
 pub async fn fetch(app: &App, uid: i64, id: &str) -> Result<Value> {

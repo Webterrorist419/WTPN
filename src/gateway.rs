@@ -460,6 +460,15 @@ pub async fn cancel(app: &App, uid: i64, v: &Value) -> Result<()> {
 }
 
 fn claim(c: &Connection, id: &str, method: &str) -> Result<()> {
+    require(
+        !one(
+            c,
+            "SELECT 1 FROM payments WHERE order_id=? AND status='pending'",
+            [id],
+        )?
+        .is_null(),
+        ERR,
+    )?;
     let safe = matches!(method, "yookassa_qr" | "stripe" | "paypal" | "crypto");
     require(c.execute("INSERT INTO payment_effects(order_id,effect_name) VALUES(?,'rust_invoice_create')
         ON CONFLICT(order_id,effect_name) DO UPDATE SET attempts=attempts+1,updated_at=CURRENT_TIMESTAMP

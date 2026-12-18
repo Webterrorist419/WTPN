@@ -595,10 +595,12 @@ async fn user_action(
         ["renew", _] => "payment_tariff_select",
         ["tariff", _, _] => "payment_method_select",
         ["pay" | "surcharge", _, _, method] | ["fund", _, method] => {
+            let (method, epoch) = method.split_at(method.find('~').unwrap_or(method.len()));
+            let epoch = epoch.to_owned();
             let data = if parts[0] == "fund" {
                 json!({"purpose":"balance_topup","nominal_amount_minor":key,"payment_type":method})
             } else {
-                if *method == "balance" {
+                if method == "balance" {
                     let short =
                         db::run(&app.db, move |c| {
                             require(api::balance_enabled(c)?, "action_unavailable")?;
@@ -625,6 +627,7 @@ async fn user_action(
             let order = db::run(&app.db, move |c| {
                 let existing=one(c,"SELECT order_id FROM account_operations WHERE user_id=? AND kind='order.create' AND idempotency_key=?",params![uid,&idem])?;
                 if let Some(id)=existing["order_id"].as_str(){return Ok(id.to_owned())}
+                require(payment::currency_epoch(c)?==epoch,"action_unavailable")?;
                 let q = payment::quote(c, uid, data, "telegram")?;
                 payment::create(c, uid, s(&q["quote_id"]), "telegram", &idem)
             })
@@ -639,6 +642,11 @@ async fn user_action(
             }
             if *what == "methods" {
                 if v["purpose"] == "balance_topup" {
+                    require(
+                        v["base_currency"]
+                            == db::run(&app.db, |c| setting(c, "base_currency")).await?,
+                        "action_unavailable",
+                    )?;
                     ctx = json!({"nominal":v["nominal_amount_minor"]});
                     "payment_method_select_topup"
                 } else {

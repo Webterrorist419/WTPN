@@ -1,3 +1,4 @@
+mod currency;
 mod form;
 mod server_add;
 use crate::*;
@@ -199,6 +200,20 @@ pub async fn handle(
     previous: Value,
 ) -> Result<Value> {
     require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+    if matches!(
+        command.split(':').next(),
+        Some(
+            "admin_rates"
+                | "admin_payment_rates"
+                | "admin_payment_rate_edit"
+                | "admin_base_currency_select"
+                | "admin_currency_input"
+                | "admin_base_currency_confirm"
+                | "admin_currency"
+        )
+    ) {
+        return currency::handle(app, chat, command, message, previous).await;
+    }
     form::handle(app, chat, command, message, previous).await
 }
 async fn dispatch(
@@ -424,7 +439,8 @@ async fn dispatch(
             },
             _=>{}
         }
-        let display=payment::DisplayCurrency::load(&tx)?;
+        let base=setting(&tx,"base_currency")?;
+        let amount=|minor|format!("{} {}",payment::amount(minor,&base),base);
         match tab{
             "admin_panel"=>{
                 parent="".into();
@@ -463,37 +479,10 @@ async fn dispatch(
             },
             "admin_payments"=>{
                 title=tr("admin_misc.admin_main_menu_kb.2");
-                buttons.push(line(&format!("💱 Валюта отображения · {}",display.code),"admin_currency"));
                 buttons.push(line("💳 Платёжные системы","admin_providers"));
                 for (idx,item) in [(4,"admin_groups"),(5,"admin_tariffs"),(6,"admin_rates"),(7,"admin_trials")]{buttons.push(line(&tr(&format!("admin_payments.payments_menu_kb.{idx}")),item));}
                 buttons.push(line("📦 Докупка устройств и трафика","admin_addons"));
                 buttons.push(line("🧾 Чеки ЮKassa для Telegram","admin_cfg:open:22"));
-            },
-            "admin_currency"=>{
-                parent="admin_payments".into();
-                let mut note=String::new();
-                match args.as_slice(){
-                    [_]=>{},
-                    [_,currency@("USD"|"RUB")]=>{
-                        let requested=payment::DisplayCurrency::for_code(&tx,currency)?;
-                        if requested.code==*currency{
-                            set(&tx,"telegram_display_currency",currency)?;
-                        }else{
-                            note=format!("\n\nСначала задайте курс. Выберите «Изменить курс», введите {currency} и укажите, сколько {currency} стоит 1 {}. Затем выберите {currency} снова.",display.base);
-                        }
-                    },
-                    _=>bail!(Fault("invalid_request"))
-                }
-                let selected=payment::DisplayCurrency::load(&tx)?;
-                title=format!("💱 <b>Валюта отображения · {}</b>\n\nЦены и баланс в Telegram показываются в выбранной валюте. Ввод цен и пополнение баланса — в {}. Валюта списания указана в счёте.{}",selected.code,selected.base,note);
-                buttons.push(["RUB","USD"].iter().map(|code|btn(&format!("{} {code}",if selected.code==*code{"✅"}else{"⚪"}),&format!("admin_currency:{code}"))).collect());
-                buttons.push(line("✏️ Изменить курс","admin_rate_edit"));
-            },
-            "admin_rates"=>{
-                parent="admin_payments".into();
-                title=setting(&tx,"base_currency")?;
-                buttons.push(line("✏️ Изменить курс","admin_rate_edit"));
-                for r in rows(&tx,"SELECT * FROM currency_rates",[])?{title.push_str(&format!("\n{} → {} · {}",s(&r["base_currency"]),s(&r["target_currency"]),s(&r["units_per_base"])));}
             },
             "admin_groups"=>{
                 parent="admin_payments".into();
@@ -521,7 +510,7 @@ async fn dispatch(
                 title=tr(if tab=="admin_trials"{"admin_payments.payments_menu_kb.7"}else{"admin_payments.payments_menu_kb.5"});
                 for r in rows(&tx,"SELECT id,name,price_minor FROM tariffs WHERE is_deleted=0 AND system_type IS NULL ORDER BY display_order,id",[])?{
                     let data=match tab{"admin_trials"=>format!("admin_settrial:{}",r["id"]),"admin_pick"=>format!("admin_grant:{id}:{}",r["id"]),_=>format!("admin_tariff:{}",r["id"])};
-                    buttons.push(line(&format!("{} · {}",name(&r),display.balance(n(&r["price_minor"]))),&data));
+                    buttons.push(line(&format!("{} · {}",name(&r),amount(n(&r["price_minor"]))),&data));
                 }
                 if tab=="admin_pick" {
                     paginate(&mut buttons,&format!("admin_pick:{id}"),numeric(2));
@@ -534,7 +523,7 @@ async fn dispatch(
             "admin_tariff"=>{
                 parent="admin_tariffs".into();
                 let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[id])?;
-                title=format!("{} · {}\n{} {} · {} GB · {} IP",html(&name(&t)),display.balance(n(&t["price_minor"])),t["duration_value"].as_i64().unwrap_or(n(&t["duration_days"])),s(&t["duration_unit"]),t["traffic_limit_gb"],t["max_ips"]);
+                title=format!("{} · {}\n{} {} · {} GB · {} IP",html(&name(&t)),amount(n(&t["price_minor"])),t["duration_value"].as_i64().unwrap_or(n(&t["duration_days"])),s(&t["duration_unit"]),t["traffic_limit_gb"],t["max_ips"]);
                 title.push_str(&format!("\nГруппа #{} · {}\n{}",t["group_id"],if t["activation_mode"]=="first_use"{"С первого подключения"}else{"С момента покупки"},html(s(&t["description"]))));
                 for group in [[("Срок","term"),("Трафик","quota"),("Устройства","devices")],[("Описание","desc"),("Группа","groupid"),("Порядок","position")]]{
                     buttons.push(group.into_iter().map(|(label,key)|btn(label,&format!("admin_field:{key}:{id}"))).collect());
@@ -563,7 +552,7 @@ async fn dispatch(
                 parent=if from_list {format!("admin_users:{}:{}",numeric(2),numeric(3))} else {"admin_users".into()};
                 let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned,is_bot_blocked,referral_coefficient FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
                 require(!u.is_null(),"not_found")?;
-                title=format!("#{} · {} @{}\n💳 {}",u["id"],u["telegram_id"],html(s(&u["username"])),display.balance(n(&u["personal_balance"])));
+                title=format!("#{} · {} @{}\n💳 {}",u["id"],u["telegram_id"],html(s(&u["username"])),amount(n(&u["personal_balance"])));
                 if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
                 if u["is_bot_blocked"]==1{title.push_str("\n⛔ Пользователь заблокировал бота");}
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=? ORDER BY id DESC",[selected])?{

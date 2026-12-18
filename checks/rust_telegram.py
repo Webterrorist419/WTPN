@@ -720,8 +720,6 @@ def run(executable, fixture):
             _,keys=screen(1001,1,f"admin_field:term:{tariff}")
             screen(1002,1,next(k for k in keys if k.endswith(":pick:hour")))
             assert "✅" in click_form(1004,message(1003,1,"12"),"save")["text"]
-            assert "admin_currency" in screen(1020,1,"admin_payments")[1]
-            assert "задайте курс" in screen(1021,1,"admin_currency:USD")[0]
             screen(1005,1,"admin_rate_edit")
             message(1006,1,"USD")
             click_form(1008,message(1007,1,"0.01"),"save")
@@ -752,10 +750,6 @@ def run(executable, fixture):
             for idx,price in enumerate(["12,50","5","25"]):
                 screen(820+2*idx,1,f"admin_cfg:open:{idx+30}")
                 message(821+2*idx,1,price)
-            assert "✅ USD" in screen(1022,1,"admin_currency:USD")[1]["admin_currency:USD"]["text"]
-            assert "2.00 USD" in screen(1023,1,f"admin_tariff:{tariff}")[0]
-            assert "1.00 USD" in screen(1024,1,f"admin_user:{uid}")[0]
-            assert "USD" in screen(1025,87654,"cmd_my_keys")[1][f"extra:{kid}:device"]["text"]
             home=screen(830,87654,"/start")[1]
             assert "cmd_buy" not in home and "cmd_trial" not in home
             for idx,kind in enumerate(["device","traffic"]):
@@ -781,13 +775,51 @@ def run(executable, fixture):
             assert fixture.devices and "Alpha" in title
             confirm=next(x for x in options if x.startswith("unlink:"))
             assert action not in screen(853,87654,confirm)[1] and not fixture.devices
-            assert "✅ RUB" in screen(1026,1,"admin_currency:RUB")[1]["admin_currency:RUB"]["text"]
-            assert "62.50 RUB" in screen(1027,1,f"admin_user:{uid}")[0]
-            assert "199.90 RUB" in screen(1028,1,f"admin_tariff:{tariff}")[0]
-            print("RUB/USD display, missing rate and original balance debits passed")
             print("Single card, paid quota and device, confirmation replay and HWID removal passed")
             mail_test(work)
             server_setup_test(work,fixture)
+            assert "admin_base_currency_select:USD" in screen(1100,1,"admin_rates")[1]
+            screen(1101,1,"admin_payment_rate_edit:USD")
+            assert "0.01 USD" in message(1102,1,"0,01")["text"]
+            dbpath=Path(work,"data/vpn_bot.db")
+            with sqlite3.connect(dbpath) as db:
+                db.execute("INSERT INTO referral_stats(referrer_id,referral_id,level,total_reward_minor) VALUES(?,?,1,1250)",(uid,protected))
+                db.execute("INSERT INTO payments(order_id,user_id,period_days,purpose,status,payment_type,provider_confirmed_at) VALUES('qa-intent',?,0,'key_purchase','pending','cards',CURRENT_TIMESTAMP)",(uid,))
+            screen(1103,1,"admin_base_currency_select:USD")
+            assert "заблокирован" in message(1104,1,"100")["text"]
+            with sqlite3.connect(dbpath) as db:
+                db.execute("UPDATE payments SET provider_confirmed_at=NULL,balance_deduct_minor=100 WHERE order_id='qa-intent'")
+                db.execute("INSERT INTO payment_effects(order_id,effect_name,status) VALUES('qa-intent','balance_debit','completed')")
+            screen(1105,1,"admin_base_currency_select:USD")
+            assert "положительное" in message(1106,1,"0")["text"]
+            def preview_key(i,rate):
+                body=message(i,1,rate)
+                buttons=[b["callback_data"] for row in body["reply_markup"]["inline_keyboard"] for b in row]
+                assert "admin_base_currency_confirm" in str(buttons),body
+                return next(b for b in buttons if b.startswith("admin_base_currency_confirm:"))
+            key=preview_key(1107,"100")
+            with sqlite3.connect(dbpath) as db:
+                assert db.execute("SELECT status FROM payments WHERE order_id='qa-intent'").fetchone()==("pending",)
+                db.execute("UPDATE users SET personal_balance=6251 WHERE id=?",(uid,))
+            assert "изменились" in screen(1108,1,key)[0]
+            screen(1109,1,"admin_base_currency_select:USD")
+            key=preview_key(1110,"100")
+            result=screen(1111,1,key)[0]
+            assert "✅" in result,result
+            with sqlite3.connect(dbpath) as db:
+                assert db.execute("SELECT personal_balance FROM users WHERE id=?",(uid,)).fetchone()==(64,)
+                assert db.execute("SELECT status FROM payments WHERE order_id='qa-intent'").fetchone()==("canceled",)
+                assert db.execute("SELECT total_reward_minor,reward_currency FROM referral_stats WHERE referrer_id=?",(uid,)).fetchone()==(13,"USD")
+                assert db.execute("SELECT value FROM settings WHERE key='addon_device_price'").fetchone()==("0.13",)
+                backup=db.execute("SELECT backup_path FROM base_currency_switches").fetchone()[0]
+            with sqlite3.connect(Path(work,backup)) as saved:
+                assert saved.execute("SELECT personal_balance FROM users WHERE id=?",(uid,)).fetchone()==(6251,)
+            assert "2.00 USD" in screen(1112,1,f"admin_tariff:{tariff}")[0]
+            screen(1113,1,"admin_base_currency_select:RUB")
+            assert "✅" in screen(1115,1,preview_key(1114,"0,01"))[0]
+            assert "200.00 RUB" in screen(1116,1,f"admin_tariff:{tariff}")[0]
+            print("Base currency preview, blocking, stale confirmation, refund-safe conversion, backup and reverse passed")
+
         finally:
             process.terminate()
             process.wait(timeout=15)

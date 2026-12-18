@@ -102,7 +102,7 @@ fn value(field: &str, raw: &str) -> Result<String> {
 fn mark(active: bool) -> &'static str {
     if active { "✅" } else { "⬜" }
 }
-fn rate(c: &Connection, txt: &str) -> Result<()> {
+pub(crate) fn rate(c: &Connection, txt: &str) -> Result<()> {
     let parts = txt.split_whitespace().collect::<Vec<_>>();
     require(parts.len() == 2, INVALID)?;
     let code = parts[0].to_ascii_uppercase();
@@ -114,6 +114,18 @@ fn rate(c: &Connection, txt: &str) -> Result<()> {
         .map_err(|_| Fault(INVALID))?;
     require(rate > Decimal::ZERO, INVALID)?;
     c.execute("INSERT INTO currency_rates(base_currency,target_currency,units_per_base) VALUES(?,?,?) ON CONFLICT(base_currency,target_currency) DO UPDATE SET units_per_base=excluded.units_per_base,updated_at=CURRENT_TIMESTAMP",params![base,code,rate.normalize().to_string()])?;
+    if base == "RUB" && matches!(code.as_str(), "USDT" | "XTR") {
+        let inverse = Decimal::ONE.checked_div(rate).ok_or(Fault(INVALID))?;
+        set(
+            c,
+            if code == "USDT" {
+                "stablecoin_rub_rate"
+            } else {
+                "star_rub_rate"
+            },
+            &inverse.normalize().to_string(),
+        )?;
+    }
     Ok(())
 }
 
@@ -146,7 +158,12 @@ pub async fn handle(
     if action == "admin_rate_save" {
         require(prior["next"] == action, INVALID)?;
         let txt = s(&message["text"]).to_owned();
-        let result = db::run(&app.db, move |c| rate(c, &txt)).await;
+        let result = db::run(&app.db, move |c| {
+            let tx = c.transaction()?;
+            rate(&tx, &txt)?;
+            Ok(tx.commit()?)
+        })
+        .await;
         return Ok(page(
             if result.is_ok() {
                 "✅ Курс изменён"
