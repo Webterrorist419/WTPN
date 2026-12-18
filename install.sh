@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.13
+default_release=rust-v0.1.0-beta.14
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"

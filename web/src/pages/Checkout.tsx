@@ -6,7 +6,7 @@ import { ApiError, mutationKey } from '../api/client';
 import { PageHeading, Button, Dialog } from '../components/Ui';
 import { Field, Failure, Resource } from '../components/Forms';
 import { useApp, useAction, useBack, useResource } from '../runtime/context';
-import { duration, money, paymentMoney } from '../runtime/format';
+import { duration, money } from '../runtime/format';
 import { appText as t, paymentMethodName } from '../i18n/app';
 import { ru } from '../i18n/ru';
 import { Purchase } from './Purchase';
@@ -122,8 +122,7 @@ export function Checkout() {
   return <><Resource state={catalog}>{data => {
     if (!tariff) return <><PageHeading title={t.buy} back={back} /><p>{t.empty}</p>{recovery}<Failure error={action.error} /></>;
     const options = data.tariffs.map(item => ({ id: String(item.id), title: item.name,
-      price: item.sale_currency && item.sale_price_minor != null && item.payable_amount_minor === item.nominal_amount_minor
-        ? money(item.sale_price_minor, item.sale_currency) : money(item.payable_amount_minor, item.base_currency),
+      price: money(item.payable_amount_minor, item.base_currency),
       caption: [duration(item.duration_value ?? item.duration_days, item.duration_unit),
         item.activation_mode === 'first_use' ? _tr('app.awaitingFirstUse') : ''].filter(Boolean).join(' · '),
       details: [item.description || '', item.traffic_limit_gb ? _tr("Checkout.2", {p0: item.traffic_limit_gb}) : `${ru.traffic}: ${t.unlimited}`, item.max_ips ? `${ru.devices}: ${item.max_ips}` : `${ru.devices}: ${t.unlimited}`].filter(Boolean) }));
@@ -136,7 +135,7 @@ export function Checkout() {
       tariff.max_ips ? `${t.devices}: ${tariff.max_ips}` : `${t.devices}: ${t.unlimited}`,
     ]} method={paymentMethodName(selectedMethod, tariff.payment_methods.find(item => item.id === selectedMethod)?.label)} renewalName={route === 'renewal' ? t.renew : undefined}
       onBack={back} onSelect={item => { setTariff(Number(item.id)); action.clear(); }}
-      total={preview ? selected.price : quote ? money(balanceOnly ? quote.balance_deduct_minor : quote.charge_minor, balanceOnly ? quote.base_currency : quote.charge_currency) : quoteError || pending || !tariff.available || !selectedMethod ? t.unknown : t.calculating}
+      total={preview ? selected.price : quote ? money(balanceOnly ? quote.balance_deduct_minor : quote.payable_amount_minor, quote.base_currency) : quoteError || pending || !tariff.available || !selectedMethod ? t.unknown : t.calculating}
       totalLabel={balanceOnly ? t.fromBalance : t.charged}
       breakdown={quote && !balanceOnly && quote.balance_deduct_minor > 0 && <dl><div><dt>{t.fromBalance}</dt><dd>{money(quote.balance_deduct_minor, quote.base_currency)}</dd></div></dl>}
       disabled={locked || !tariff.available || !selectedMethod || (!preview && !quote)} selectionDisabled={locked}
@@ -187,7 +186,7 @@ export function OrderStatus() {
         <div className={'payment-symbol payment-symbol--' + (ready ? 'ready' : confirmed ? 'issuing' : order.status === 'pending' ? 'pending' : 'refused')} aria-hidden="true">
           {ready || paid && order.purpose === 'balance_topup' ? <CircleCheck size={32} /> : confirmed ? <LoaderCircle size={32} /> : order.status === 'pending' ? <Clock3 size={32} /> : <XCircle size={32} />}
         </div><div role="status" aria-live="polite"><h2>{title}</h2><p>{ready ? ru.paymentReadyCaption : confirmed && order.purpose !== 'balance_topup' ? ru.paymentIssuingCaption : closed ? t.paymentCanceledCaption : order.status === 'pending' ? t.paymentReturn : confirmed ? t.paid : ru.paymentRefusedCaption}</p></div>
-        <div className="payment-receipt"><div><strong>{ru.order}</strong><span>{order.order_id}</span></div><strong>{order.charge_amount != null && order.charge_currency ? paymentMoney(order.charge_amount, order.charge_currency) : money(order.payable_amount_minor, order.base_currency)}</strong></div>
+        <div className="payment-receipt"><div><strong>{ru.order}</strong><span>{order.order_id}</span></div><strong>{money(order.payable_amount_minor, order.base_currency)}</strong></div>
         {order.balance_deduct_minor > 0 && <dl><div><dt>{t.fromBalance}</dt><dd>{money(order.balance_deduct_minor, order.base_currency)}</dd></div></dl>}
         <div className="payment-actions">
           {!confirmed && order.status === 'pending' && <Button disabled={action.busy} onClick={() => action.run(async () => {
