@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.12
+default_release=rust-v0.1.0-beta.13
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -99,7 +99,7 @@ probe_acme(){
     local dir=$challenge/.well-known/acme-challenge file result=0
     file=$(mktemp "$dir/wtpn-check-XXXXXXXXXXXX") || return 1
     printf '%s' "${file##*/}" > "$file" && chmod 644 "$file" &&
-        probe_site http "${1:-80}" ".well-known/acme-challenge/${file##*/}" "${file##*/}" || result=1
+        probe_site http "$1" ".well-known/acme-challenge/${file##*/}" "${file##*/}" || result=1
     rm -f -- "$file"
     return "$result"
 }
@@ -228,7 +228,7 @@ apply_proxy(){
         [[ ! -L $challenge/.well-known && ! -L $challenge/.well-known/acme-challenge ]] || return 1
         install -d -m755 "$challenge/.well-known" "$challenge/.well-known/acme-challenge" || return 1
         proxy_config > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
-        probe_acme || return 1
+        probe_acme 80 || return 1
         cert=$secure/certificates/$source.crt
         key=$secure/certificates/$source.key
         local opts=(--accept-tos --email "$email" --domains "$source" --path "$secure" --http --http.webroot "$challenge")

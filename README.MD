@@ -2,7 +2,7 @@
 
 **Автор исходного проекта — [plushkin](https://github.com/plushkinv).** [Исходный проект](https://github.com/plushkinv/YadrenoVPN) · [Стабильная ветка](https://github.com/Webterrorist419/WTPN/tree/main).
 
-[Скачать предварительную сборку Linux x86-64 и SHA-256](https://github.com/Webterrorist419/WTPN/releases/tag/rust-v0.1.0-beta.12) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
+[Скачать предварительную сборку Linux x86-64 и SHA-256](https://github.com/Webterrorist419/WTPN/releases/tag/rust-v0.1.0-beta.13) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
 
 Ветка `rust-port` содержит сервер на Rust. Один исполняемый файл обслуживает Telegram-бота, сайт, Mini App, SQLite, 3x-ui и платежи. Интерфейс и 15 переводов встроены в сборку. Администрирование ведётся по-русски. Python, Node.js и инструменты сборки на сервере не требуются.
 
@@ -11,7 +11,7 @@
 На Debian или Ubuntu x86-64 с systemd запустите [установщик с русским меню](install.sh). Это предварительная версия для отдельного тестового экземпляра.
 
 ```bash
-sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/rust-v0.1.0-beta.12/install.sh); exec bash -c "$script"'
+sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/rust-v0.1.0-beta.13/install.sh); exec bash -c "$script"'
 ```
 
 Если вы вошли как root, уберите `sudo`. Выберите **1 — Установить экземпляр**, введите имя и нажмите **Enter** на вопрос о теге. Установщик скачает готовую сборку, проверит SHA-256 и настроит автозапуск. Токен виден при вводе. Скрипт выполняется в памяти. Для повторного запуска используйте ту же команду из любого каталога.
@@ -50,7 +50,7 @@ sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webt
 Для испытаний используйте отдельный токен и тестовую 3x-ui. При проверке миграции возьмите копию данных без рабочих ключей интеграций. Старые расширения Python требуют переноса. Перед переходом ознакомьтесь с [ограничениями](RUST.md#ограничения).
 
 ```bash
-tag=rust-v0.1.0-beta.12
+tag=rust-v0.1.0-beta.13
 archive=wtpn-x86_64-unknown-linux-musl.tar.gz
 url="https://github.com/Webterrorist419/WTPN/releases/download/$tag"
 mkdir -m 700 wtpn-test && cd wtpn-test || exit 1
