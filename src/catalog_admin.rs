@@ -62,6 +62,23 @@ fn save(c: &Connection, op: &str, id: i64, text: &str) -> Result<()> {
     };
     require(changed == 1, "not_found")
 }
+pub fn panel_url(raw: &str) -> Result<url::Url> {
+    require(!raw.is_empty() && raw.len() <= 1024, "invalid_request")?;
+    let input = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("https://{raw}")
+    };
+    let url = imports::validate(&input)?;
+    require(
+        url.port_or_known_default().is_some_and(|port| port > 0)
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "invalid_request",
+    )?;
+    Ok(url)
+}
+
 pub fn credentials(text: &str) -> Result<Value> {
     let f = text.split('|').map(str::trim).collect::<Vec<_>>();
     require(
@@ -69,11 +86,7 @@ pub fn credentials(text: &str) -> Result<Value> {
             && f.iter().all(|item| !item.is_empty() && item.len() <= 1024),
         "invalid_request",
     )?;
-    let url = imports::validate(f[1])?;
-    require(
-        url.query().is_none() && url.fragment().is_none(),
-        "invalid_request",
-    )?;
+    let url = panel_url(f[1])?;
     let version = f.last().unwrap();
     require(
         api::version(version)[0] > 0 && version.len() < 32,

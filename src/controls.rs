@@ -287,20 +287,10 @@ pub fn keyboard(raw: &str) -> Result<Value> {
 }
 
 async fn version(app: &App, server: &Value) -> Result<String> {
-    let panel = panel::Panel::connect(app, server.clone()).await?;
-    for path in [
-        "/panel/api/server/status",
-        "/panel/api/server/getPanelUpdateInfo",
-    ] {
-        let v = panel.call("GET", path, Value::Null).await?;
-        for key in ["currentVersion", "panelVersion", "version"] {
-            let raw = s(&v[key]);
-            if api::version(raw)[0] > 0 && raw.len() < 32 {
-                return Ok(raw.to_owned());
-            }
-        }
-    }
-    bail!(Fault("panel_unavailable"))
+    panel::Panel::connect(app, server.clone())
+        .await?
+        .version()
+        .await
 }
 
 async fn devices(app: &App, mode: &str) -> Result<Vec<String>> {
@@ -362,8 +352,8 @@ pub async fn handle(
     if op == "check" || op == "sync" {
         let id = i64::try_from(index)?;
         let srv = panel::server(app, id).await?;
-        let info = version(app, &srv).await?;
         let panel = panel::Panel::connect(app, srv.clone()).await?;
+        let info = panel.version().await?;
         let inbounds = panel.inbounds().await?;
         let enabled = panel::targets(&srv, &inbounds)?.len();
         title = format!(

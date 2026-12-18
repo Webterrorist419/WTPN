@@ -179,6 +179,24 @@ impl Panel {
         require(status.is_success() && result["success"] == true, ERR)?;
         Ok(result["obj"].clone())
     }
+    pub async fn version(&self) -> Result<String> {
+        for path in [
+            "/panel/api/server/status",
+            "/panel/api/server/getPanelUpdateInfo",
+        ] {
+            let Ok(v) = self.call("GET", path, Value::Null).await else {
+                continue;
+            };
+            for key in ["currentVersion", "panelVersion", "version"] {
+                let raw = s(&v[key]).trim();
+                if api::version(raw)[0] > 0 && raw.len() < 32 {
+                    return Ok(raw.to_owned());
+                }
+            }
+        }
+        bail!(Fault(ERR))
+    }
+
     pub async fn inbounds(&self) -> Result<Vec<Value>> {
         let items = self
             .call("GET", "/panel/api/inbounds/list", Value::Null)

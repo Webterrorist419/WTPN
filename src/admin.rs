@@ -1,3 +1,4 @@
+mod server_add;
 use crate::*;
 use std::collections::BTreeSet;
 use telegram::{btn, home, page, remember, translate};
@@ -285,11 +286,10 @@ pub async fn handle(
     if matches!(action, "admin_inbounds" | "admin_select" | "admin_save") {
         return inbounds(app, chat, &args, &previous).await;
     }
+    if matches!(action, "admin_addserver" | "admin_addsrv") {
+        return server_add::handle(app, chat, &args, message, previous).await;
+    }
     let prompt: Option<(String, String)> = match action {
-        "admin_addserver" => Some((
-            "admin_newserver".to_string(),
-            catalog_admin::ENDPOINT.into(),
-        )),
         "admin_addtariff" => Some((
             "admin_newtariff".into(),
             "Название | 30 day | 100.00 | ГБ | IP | ID группы | immediate / first_use".into(),
@@ -308,7 +308,6 @@ pub async fn handle(
     if let Some((next, label)) = prompt {
         remember(app, chat, json!({"next":next})).await;
         let parent = match action {
-            "admin_addserver" => "admin_servers".into(),
             "admin_addtariff" => "admin_tariffs".into(),
             "admin_addgroup" => "admin_groups".into(),
             "admin_adduser" | "admin_find" => "admin_users".into(),
@@ -316,24 +315,6 @@ pub async fn handle(
             _ => format!("admin_tariff:{id}"),
         };
         return Ok(menu(app, &label, vec![], &parent));
-    }
-    if action == "admin_newserver" {
-        require(previous["next"] == "admin_newserver", "access_denied")?;
-        let srv = catalog_admin::connect(app, chat, message).await?;
-        let sid=db::run(&app.db,move|c|{
-            let tx=c.transaction()?;
-            tx.execute("INSERT INTO servers(name,host,port,protocol,web_base_path,api_token,panel_version,login,password,selected_inbound_ids) VALUES(?,?,?,?,?,?,?,?,?,'[]')",params![s(&srv["name"]),s(&srv["host"]),n(&srv["port"]),s(&srv["protocol"]),s(&srv["web_base_path"]),srv["api_token"].as_str(),s(&srv["panel_version"]),s(&srv["login"]),s(&srv["password"])])?;
-            let id=tx.last_insert_rowid();
-            tx.execute("INSERT INTO server_groups VALUES(?,1)",[id])?;
-            tx.commit()?;Ok(id)
-        }).await?;
-        return inbounds(
-            app,
-            chat,
-            &["admin_inbounds", &sid.to_string()],
-            &Value::Null,
-        )
-        .await;
     }
     let retry = if action == "admin_ban" {
         let enabled = match args.get(2) {

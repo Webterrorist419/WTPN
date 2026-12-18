@@ -47,6 +47,15 @@ async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> {
     }
     bail!(Fault(BAD))
 }
+pub async fn total_traffic(panel: &Panel) -> Result<i64> {
+    let clients = inventory(panel).await?;
+    Ok(clients.values().fold(0_i64, |total, client| {
+        let traffic = &client["traffic"];
+        total
+            .saturating_add(n(&traffic["up"]).max(0))
+            .saturating_add(n(&traffic["down"]).max(0))
+    }))
+}
 fn local(v: &Value) -> String {
     digest(
         json!([

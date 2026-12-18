@@ -37,10 +37,40 @@ class Telegram(BaseHTTPRequestHandler):
         self.server.devices.clear()
         self.panel(True)
 
+    def wizard_panel(self):
+        path = self.path.split("?",1)[0].split("/",2)[-1]
+        if path == "csrf-token":
+            return self.panel("local-csrf")
+        if path == "login":
+            credentials = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert credentials == {"username":"qa-login", "password":"qa|password"}
+            assert self.headers["X-CSRF-Token"] == "local-csrf"
+            self.server.logged_in = True
+            return self.panel(True)
+        if self.path.startswith("/token/"):
+            authorized = self.headers.get("Authorization") == "Bearer local-api-key"
+        else:
+            authorized = self.server.logged_in and self.headers.get("X-CSRF-Token") == "local-csrf"
+        if not authorized or not self.server.panel_ready:
+            self.send_error(403)
+            return
+        values = {
+            "panel/api/server/status": {},
+            "panel/api/server/getPanelUpdateInfo": {"currentVersion":self.server.panel_version},
+            "panel/api/clients/onlines": ["client1", "client2"],
+            "panel/api/clients/list/paged": {"total":1,"items":[{"email":"client1","traffic":{"up":1,"down":1073741824}}]},
+            "panel/api/inbounds/list": [{"id":7,"protocol":"vless","remark":"Office","enable":True,"port":443}],
+        }
+        self.panel(values.get(path,{}))
+
     def do_GET(self):
+        if self.path.startswith(("/token/", "/login-test/")):
+            return self.wizard_panel()
         self.panel({})
 
     def do_POST(self):
+        if self.path.startswith(("/token/", "/login-test/")):
+            return self.wizard_panel()
         if self.path.startswith("/qa/"):
             self.panel(self.server.devices if self.path.endswith("/hwids/phone") else {})
             return
@@ -90,6 +120,76 @@ def screen(i, uid, value):
     assert response["chat_id"] == uid
     buttons = [b for row in response["reply_markup"]["inline_keyboard"] for b in row]
     return response["text"], {x.get("callback_data", x.get("text")): x for x in buttons}
+
+
+def server_setup_test(work,fixture):
+    dbfile=Path(work,"data/vpn_bot.db")
+    fixture.panel_ready=False
+    fixture.logged_in=False
+    def step(i,value,typed=False):
+        if typed:
+            incoming.put({"update_id":i,"message":{"message_id":i,"from":{"id":1},"chat":{"id":1,"type":"private"},"text":value}})
+        else:
+            update(i,1,value)
+        while True:
+            method,body=outgoing.get(timeout=15)
+            assert "local-api-key" not in str(body) and "qa|password" not in str(body)
+            if method=="deleteMessage" or "Проверяю подключение" in body.get("text",""):
+                continue
+            assert body["chat_id"]==1
+            buttons=[b for row in body["reply_markup"]["inline_keyboard"] for b in row]
+            return body["text"], {b["callback_data"]:b["text"] for b in buttons if "callback_data" in b}
+    def action(buttons,op):
+        return next(key for key in buttons if key.startswith("admin_addsrv:"+op+":"))
+    host=f"http://127.0.0.1:{fixture.server_port}"
+    assert "admin_addserver" in step(900,"admin_servers")[1]
+    methods=step(901,"admin_addserver")[1]
+    assert {"admin_addsrv:token","admin_addsrv:login"} <= methods.keys()
+    text,choices=step(902,"admin_addsrv:token")
+    if "1/3" not in text:
+        text,_=step(903,action(choices,"group"))
+    assert "1/3" in text
+    assert "1/3" in step(904,"A",True)[0]
+    assert "2/3" in step(905,"QA Token",True)[0]
+    assert "2/3" in step(906,"ftp://example.invalid",True)[0]
+    text,keys=step(907,"panel.example.org:2053/secret",True)
+    assert "3/3" in text and "https://panel.example.org:2053" in text
+    assert "2/3" in step(908,action(keys,"back"))[0]
+    assert "3/3" in step(909,host+"/token",True)[0]
+    text,keys=step(910,"local-api-key",True)
+    assert "Не удалось" in text and not any(":save:" in k for k in keys)
+    fixture.panel_ready=True
+    fixture.panel_version="v3.6.0"
+    text,keys=step(911,action(keys,"retry"))
+    assert "HWID" in text and not any(":save:" in k for k in keys)
+    fixture.panel_version="v3.12.0"
+    text,keys=step(924,action(keys,"retry"))
+    assert "v3.12.0" in text and "онлайн — 2" in text and "1.00 ГБ" in text, text
+    with sqlite3.connect(dbfile) as db:
+        assert not db.execute("SELECT id FROM servers WHERE name='QA Token'").fetchone()
+    confirm=action(keys,"save")
+    title,keys=step(912,confirm)
+    assert "Сервер добавлен" in title and "Office" in str(keys)
+    select=next(k for k in keys if k.startswith("admin_select:"))
+    sid=int(select.split(":")[1])
+    assert "☑" in step(913,select)[1][select]
+    step(914,f"admin_save:{sid}")
+    step(915,confirm)
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT panel_version,web_base_path,selected_inbound_ids FROM servers WHERE name='QA Token'").fetchall()==[("v3.12.0","/token/","[7]")]
+        group=db.execute("INSERT INTO tariff_groups(name) VALUES('Setup group')").lastrowid
+    step(916,"admin_addserver")
+    _,groups=step(917,"admin_addsrv:login")
+    assert "1/4" in step(918,next(k for k,v in groups.items() if "Setup group" in v))[0]
+    step(919,"QA Login",True)
+    assert "3/4" in step(920,host+"/login-test/",True)[0]
+    assert "4/4" in step(921,"qa-login",True)[0]
+    _,keys=step(922,"qa|password",True)
+    assert fixture.logged_in
+    assert "Сервер добавлен" in step(923,action(keys,"save"))[0]
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT group_id,selected_inbound_ids FROM server_groups JOIN servers ON server_id=servers.id WHERE name='QA Login'").fetchall()==[(group,"[]")]
+    print("Step-by-step server setup, validation, back, retry, authentication, groups and inbound selection passed")
 
 
 def mail_test(work):
@@ -623,6 +723,7 @@ def run(executable, fixture):
             assert action not in screen(853,87654,confirm)[1] and not fixture.devices
             print("Single card, paid quota and device, confirmation replay and HWID removal passed")
             mail_test(work)
+            server_setup_test(work,fixture)
         finally:
             process.terminate()
             process.wait(timeout=15)
