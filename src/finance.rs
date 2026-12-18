@@ -55,7 +55,7 @@ fn flag(id: &str) -> String {
         format!("{id}_enabled")
     }
 }
-fn valid_currency(code: &str) -> bool {
+pub(crate) fn valid_currency(code: &str) -> bool {
     (3..=4).contains(&code.len()) && code.bytes().all(|c| c.is_ascii_uppercase())
 }
 fn value(field: &str, raw: &str) -> Result<String> {
@@ -142,13 +142,6 @@ pub async fn handle(
             Ok(page("💳 Платёжные системы", list))
         })
         .await;
-    }
-    if action == "admin_rate_edit" {
-        remember(app, chat, json!({"next":"admin_rate_save"})).await;
-        return Ok(page(
-            "Введите код валюты и количество её единиц за 1 единицу базовой валюты. Например <code>USD 0.01</code>.",
-            vec![vec![back]],
-        ));
     }
     if action == "admin_rate_save" {
         require(prior["next"] == action, INVALID)?;

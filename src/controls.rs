@@ -377,6 +377,9 @@ pub async fn handle(
         back = field_parent(index).into();
         title = format!("<b>{}</b>", html(label));
         let current = db::run(&app.db, move |c| setting(c, key)).await?;
+        if rule == "keyboard" && matches!(op, "build" | "open") {
+            return compose(app, chat, args, msg, prev, current).await;
+        }
         if op == "open" {
             if rule.contains('|') {
                 let choices: Vec<_> = rule
@@ -403,9 +406,6 @@ pub async fn handle(
                     ));
                 }
                 let hint = match rule {
-                    "keyboard" => {
-                        "Отправьте JSON клавиатуры или «-» для отключения.\n<code>{\"message_text\":\"Меню\",\"rows\":[[{\"label\":\"Подписка\",\"command\":\"/mykeys\"}]]}</code>"
-                    }
                     "price" => "Введите цену в основной валюте или 0 для отключения.",
                     "text" => "Отправьте новый текст.",
                     _ => rule,
@@ -462,6 +462,192 @@ pub async fn handle(
     }
     kb.push(vec![btn("⬅️ Назад", &back), telegram::home(app)]);
     Ok(page(&title, kb))
+}
+
+const ACTIONS: [(&str, &str); 6] = [
+    ("Главное меню", "/start"),
+    ("Помощь", "/help"),
+    ("Мой ID", "/id"),
+    ("Подписка", "/mykeys"),
+    ("Купить", "/buy"),
+    ("Поддержка", "/support"),
+];
+async fn compose(
+    app: &App,
+    chat: i64,
+    args: &[&str],
+    msg: &Value,
+    prev: &Value,
+    current: String,
+) -> Result<Value> {
+    let mut draft = json!({"message_text":"","rows":[]});
+    let mut step = "intro";
+    let mut warning = "";
+    if args[1] == "build" {
+        require(
+            prev["before"] == current && prev["nonce"] == *args.get(3).ok_or(Fault(BAD))?,
+            "conflict",
+        )?;
+        draft = prev["draft"].clone();
+        step = s(&prev["step"]);
+        let val = s(&msg["text"]).trim();
+        match (*args.get(4).ok_or(Fault(BAD))?, step) {
+            ("off", _) => draft = Value::Null,
+            ("text", "intro") if val == "-" => draft = Value::Null,
+            ("text", "intro") if val.starts_with('{') => {
+                if keyboard(val).is_ok() {
+                    draft = serde_json::from_str(val)?;
+                } else {
+                    warning = "Проверьте файл JSON.\n";
+                }
+            }
+            ("text", "intro") => {
+                if !val.is_empty() && val.chars().count() <= 4096 {
+                    draft["message_text"] = json!(val);
+                    step = "action";
+                }
+            }
+            ("row", "preview") => step = "action",
+            ("same", "preview") => step = "same",
+            ("choose", "action" | "same") => {
+                let idx = args.get(5).ok_or(Fault(BAD))?.parse::<usize>()?;
+                let (label, cmd) = ACTIONS.get(idx).ok_or(Fault(BAD))?;
+                let rows = draft["rows"].as_array_mut().ok_or(Fault(BAD))?;
+                if step == "action" {
+                    rows.push(json!([]));
+                }
+                rows.last_mut()
+                    .and_then(Value::as_array_mut)
+                    .ok_or(Fault(BAD))?
+                    .push(json!({"label":label,"command":cmd}));
+                step = "label";
+            }
+            ("text" | "default", "label") => {
+                let mut candidate = draft.clone();
+                let item = candidate["rows"]
+                    .as_array_mut()
+                    .and_then(|v| v.last_mut())
+                    .and_then(Value::as_array_mut)
+                    .and_then(|v| v.last_mut())
+                    .ok_or(Fault(BAD))?;
+                if args[4] == "text" {
+                    item["label"] = json!(val);
+                }
+                if keyboard(&candidate.to_string()).is_ok() {
+                    draft = candidate;
+                    step = "preview";
+                } else {
+                    warning = "Нужна уникальная подпись от 1 до 64 символов.\n";
+                }
+            }
+            ("undo", "preview" | "label") => {
+                let rows = draft["rows"].as_array_mut().ok_or(Fault(BAD))?;
+                let last = rows
+                    .last_mut()
+                    .and_then(Value::as_array_mut)
+                    .ok_or(Fault(BAD))?;
+                last.pop();
+                if last.is_empty() {
+                    rows.pop();
+                }
+                step = if rows.is_empty() { "intro" } else { "preview" };
+            }
+            ("back", "action" | "same") => {
+                step = if draft["rows"] == json!([]) {
+                    "intro"
+                } else {
+                    "preview"
+                }
+            }
+            ("save", "preview") => {}
+            _ => bail!(Fault(BAD)),
+        }
+        if draft.is_null()
+            || step == "intro" && warning.is_empty() && val.starts_with('{')
+            || args[4] == "save"
+        {
+            let value = if draft.is_null() {
+                String::new()
+            } else {
+                let raw = draft.to_string();
+                keyboard(&raw)?;
+                raw
+            };
+            db::run(&app.db, move |c| {
+                let key = "telegram_reply_keyboard";
+                require(setting(c, key)? == current, "conflict")?;
+                set(c, key, &value)
+            })
+            .await?;
+            return Ok(page(
+                "✅ Клавиатура сохранена.",
+                vec![vec![btn("⬅️ Назад", "admin_appearance")]],
+            ));
+        }
+    }
+    let nonce = token(8);
+    let cb = |op: &str| format!("admin_cfg:build:10:{nonce}:{op}");
+    let mut kb = vec![];
+    let mut text = format!("<b>Нижняя клавиатура</b>\n\n{warning}");
+    match step {
+        "intro" => {
+            text.push_str(
+                "Введите текст над кнопками, например «Меню». Можно также отправить готовый JSON.",
+            );
+            kb.push(vec![btn("Отключить клавиатуру", &cb("off"))]);
+        }
+        "action" | "same" => {
+            text.push_str("Выберите действие кнопки.");
+            for (i, (label, _)) in ACTIONS.iter().enumerate() {
+                kb.push(vec![btn(label, &cb(&format!("choose:{i}")))]);
+            }
+            kb.push(vec![btn("⬅️ Назад", &cb("back"))]);
+        }
+        "label" => {
+            text.push_str("Введите подпись кнопки или оставьте предложенную.");
+            let item = draft["rows"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            kb.push(vec![btn(s(&item["label"]), &cb("default"))]);
+            kb.push(vec![btn("⬅️ Назад", &cb("undo"))]);
+        }
+        _ => {
+            let view = keyboard(&draft.to_string())?;
+            let mut preview = format!("{}\n", s(&draft["message_text"]));
+            for row in view["message"]["reply_markup"]["keyboard"]
+                .as_array()
+                .unwrap()
+            {
+                for item in row.as_array().unwrap() {
+                    preview.push_str(&format!("[ {} ] ", s(&item["text"])));
+                }
+                preview.push('\n');
+            }
+            text.push_str(&html(&preview.chars().take(700).collect::<String>()));
+            kb.push(vec![
+                btn("Добавить справа", &cb("same")),
+                btn("Новый ряд", &cb("row")),
+            ]);
+            kb.push(vec![
+                btn("Убрать последнюю", &cb("undo")),
+                btn("✅ Сохранить", &cb("save")),
+            ]);
+        }
+    }
+    kb.push(vec![btn("❌ Отмена", "admin_appearance")]);
+    remember(
+        app,
+        chat,
+        json!({"before":current,"draft":draft,"step":step,"nonce":nonce,"next":cb("text")}),
+    )
+    .await;
+    Ok(page(&text, kb))
 }
 
 #[test]

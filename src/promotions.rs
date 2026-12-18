@@ -10,7 +10,7 @@ fn number(text: &str, min: i64, max: i64) -> Result<i64> {
     require((min..=max).contains(&x), BAD)?;
     Ok(x)
 }
-fn expiry(text: &str) -> Result<Option<String>> {
+pub(crate) fn expiry(text: &str) -> Result<Option<String>> {
     if matches!(text, "0" | "-" | "нет" | "Нет") {
         return Ok(None);
     }
@@ -270,13 +270,6 @@ pub async fn handle(app: &App, chat: i64, cmd: &str, raw: &str, previous: &Value
             let kind = arg.to_owned();
             db::run(&app.db, move |c| list(c, &kind, start)).await
         }
-        "admin_coupon_batch" => {
-            remember(app, chat, json!({"next":"admin_coupon_generate"})).await;
-            Ok(page(
-                "Введите скидку в процентах, срок в днях и количество купонов через |. Можно создать от 1 до 500 одноразовых купонов.\n<code>25 | 30 | 10</code>",
-                cancel,
-            ))
-        }
         "admin_coupon_generate" => {
             require(previous["next"] == cmd, STALE)?;
             let fields = raw.split('|').map(str::trim).collect::<Vec<_>>();
@@ -305,19 +298,6 @@ pub async fn handle(app: &App, chat: i64, cmd: &str, raw: &str, previous: &Value
             Ok(page(
                 &format_codes(last),
                 vec![vec![btn("Купоны", "admin_codes:coupon")]],
-            ))
-        }
-        "admin_addpromo" => {
-            require(matches!(arg, "promo" | "coupon"), BAD)?;
-            let tip = if arg == "coupon" {
-                "Для купонов укажите срок в днях и лимит 1.\n<code>TEST25 | 25 | 30 | 1</code>"
-            } else {
-                "Нулевой срок или лимит снимает соответствующее ограничение.\n<code>TEST25 | 25 | 2027-12-31 | 0</code>"
-            };
-            remember(app, chat, json!({"next":format!("admin_newpromo:{arg}")})).await;
-            Ok(page(
-                &format!("Код из латинских букв и цифр | скидка в % | срок | лимит\n{tip}"),
-                cancel,
             ))
         }
         "admin_newpromo" => {

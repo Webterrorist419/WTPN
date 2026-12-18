@@ -377,13 +377,10 @@ pub async fn handle(
         kb.push(back);
         return Ok(page(title, kb));
     }
-    if matches!(op, "extend" | "custom" | "coefficient") {
+    if matches!(op, "extend" | "coefficient") {
         let prompt = match op {
             "extend" => "Количество дней. Ноль снимает ограничение срока.",
-            "coefficient" => "Индивидуальный реферальный коэффициент, например 1.5.",
-            _ => {
-                "Трафик в ГиБ, срок в днях и устройства через пробел. Например <code>50 30 3</code>. Ноль снимает ограничение."
-            }
+            _ => "Индивидуальный реферальный коэффициент, например 1.5.",
         };
         remember(app, chat, json!({"next":cmd(&format!("save_{op}"))})).await;
         return Ok(page(prompt, vec![back]));

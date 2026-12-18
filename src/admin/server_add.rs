@@ -12,6 +12,7 @@ const CANCEL: &str = "admin_servers";
 
 #[derive(Serialize, Deserialize)]
 struct Draft {
+    edit: Option<(i64, Value)>,
     api_key: bool,
     group: Option<(i64, String)>,
     fields: Vec<String>,
@@ -19,7 +20,21 @@ struct Draft {
     nonce: String,
 }
 
-fn methods(app: &App) -> Value {
+fn methods(app: &App, edit: Option<i64>) -> Value {
+    if let Some(id) = edit {
+        return menu(
+            app,
+            "🔐 Изменение подключения. Выберите способ входа.",
+            vec![
+                line("🔑 По API-ключу", &format!("admin_addsrv:edit_token:{id}")),
+                line(
+                    "👤 Логин и пароль",
+                    &format!("admin_addsrv:edit_login:{id}"),
+                ),
+            ],
+            &format!("admin_server:{id}"),
+        );
+    }
     menu(
         app,
         "🔐 <b>Подключение сервера 3x-ui</b>\n\nВыберите способ входа в панель. Если включена двухфакторная аутентификация, используйте API-ключ.",
@@ -83,7 +98,12 @@ impl Draft {
         let warning = error.map(|msg| format!("❌ {msg}\n\n")).unwrap_or_default();
         page(
             &format!(
-                "📝 <b>Добавление сервера</b> · {}/{}\n{}\n\n{warning}{hint}",
+                "📝 <b>{}</b> · {}/{}\n{}\n\n{warning}{hint}",
+                if self.edit.is_some() {
+                    "Изменение подключения"
+                } else {
+                    "Добавление сервера"
+                },
                 step + 1,
                 self.total(),
                 self.summary()
@@ -280,6 +300,9 @@ async fn probe(app: &App, srv: Value) -> Result<(String, String)> {
 async fn save(app: &App, chat: i64, draft: Draft) -> Result<Value> {
     require(draft.checked_version.is_some(), STALE)?;
     let srv = draft.server()?;
+    if let Some((id, old)) = draft.edit {
+        return catalog_admin::update_panel(app, id, old, srv).await;
+    }
     let (group, name) = draft.group.ok_or(Fault(STALE))?;
     let sid = db::run(&app.db, move |c| {
         let tx = c.transaction()?;
@@ -350,12 +373,22 @@ pub(super) async fn handle(
     msg: &Value,
     prev: Value,
 ) -> Result<Value> {
-    if args == ["admin_addserver"] {
-        return Ok(methods(app));
+    if let ["admin_field", "connection", id] = args {
+        return Ok(methods(app, Some(id.parse()?)));
     }
-    let mut draft = if matches!(args, ["admin_addsrv", "token" | "login"]) {
+    if args == ["admin_addserver"] {
+        return Ok(methods(app, None));
+    }
+    let editing = matches!(args, [_, "edit_token" | "edit_login", _]);
+    let mut draft = if editing || matches!(args, ["admin_addsrv", "token" | "login"]) {
         Draft {
-            api_key: args[1] == "token",
+            edit: if editing {
+                let id = args[2].parse()?;
+                Some((id, panel::server(app, id).await?))
+            } else {
+                None
+            },
+            api_key: matches!(args[1], "token" | "edit_token"),
             group: None,
             fields: vec![],
             checked_version: None,
@@ -364,11 +397,12 @@ pub(super) async fn handle(
     } else {
         serde_json::from_value::<Draft>(prev["add_server"].clone()).map_err(|_| Fault(STALE))?
     };
-    if args.len() > 2 {
+    if !editing && args.len() > 2 {
         require(args[2] == draft.nonce, STALE)?
     }
     draft.nonce = token(9);
     let view = match args {
+        [_, "edit_token" | "edit_login", _] => draft.prompt(None),
         [_, "token" | "login"] => draft.groups(app, 0).await?,
         [_, "groups", _, number] if draft.group.is_none() => {
             draft.groups(app, number.parse()?).await?
@@ -387,19 +421,21 @@ pub(super) async fn handle(
             draft.checked_version = None;
             if draft.fields.pop().is_some() {
                 draft.prompt(None)
+            } else if let Some((id, _)) = draft.edit {
+                return Ok(methods(app, Some(id)));
             } else if draft.group.take().is_some() {
                 let view = draft.groups(app, 0).await?;
                 if draft.group.is_some() {
-                    return Ok(methods(app));
+                    return Ok(methods(app, None));
                 }
                 view
             } else {
-                return Ok(methods(app));
+                return Ok(methods(app, None));
             }
         }
         [_, "input"]
             if prev["next"] == INPUT
-                && draft.group.is_some()
+                && (draft.group.is_some() || draft.edit.is_some())
                 && draft.fields.len() < draft.total() =>
         {
             if !draft.fields.is_empty() || s(&msg["text"]).contains('|') {
@@ -420,7 +456,9 @@ pub(super) async fn handle(
         [_, "save", _] => return save(app, chat, draft).await,
         _ => bail!(Fault(STALE)),
     };
-    let next = (draft.group.is_some() && draft.fields.len() < draft.total()).then_some(INPUT);
+    let next = ((draft.group.is_some() || draft.edit.is_some())
+        && draft.fields.len() < draft.total())
+    .then_some(INPUT);
     remember(app, chat, json!({"next":next,"add_server":draft})).await;
     Ok(view)
 }
@@ -428,6 +466,7 @@ pub(super) async fn handle(
 #[test]
 fn legacy_lines_and_panel_compatibility() -> Result<()> {
     let mut draft = Draft {
+        edit: None,
         api_key: true,
         group: Some((1, "Test".into())),
         fields: vec![],

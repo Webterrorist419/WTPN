@@ -79,43 +79,28 @@ pub fn panel_url(raw: &str) -> Result<url::Url> {
     Ok(url)
 }
 
-pub fn credentials(text: &str) -> Result<Value> {
-    let f = text.split('|').map(str::trim).collect::<Vec<_>>();
-    require(
-        (f.len() == 4 || f.len() == 5)
-            && f.iter().all(|item| !item.is_empty() && item.len() <= 1024),
-        "invalid_request",
-    )?;
-    let url = panel_url(f[1])?;
-    let version = f.last().unwrap();
-    require(
-        api::version(version)[0] > 0 && version.len() < 32,
-        "invalid_request",
-    )?;
-    let (token, user, pass) = if f.len() == 4 {
-        (Some(f[2]), "", "")
-    } else {
-        (None, f[2], f[3])
-    };
-    Ok(
-        json!({"name":f[0],"host":url.host_str(),"port":url.port_or_known_default(),"protocol":url.scheme(),"web_base_path":url.path(),
-        "api_token":token,"login":user,"password":pass,"panel_version":version,"selected_inbound_ids":"[]"}),
-    )
-}
-pub const ENDPOINT: &str = "Отправьте параметры в одном сообщении.\nНазвание | https://host:port/path | API-токен | 3.12.0\nили\nНазвание | https://host:port/path | Логин | Пароль | 3.12.0\nБот проверит доступ к 3x-ui и удалит сообщение с реквизитами.";
-pub async fn connect(app: &App, chat: i64, msg: &Value) -> Result<Value> {
-    let _ = telegram::call(
-        app,
-        "deleteMessage",
-        json!({"chat_id":chat,"message_id":msg["message_id"]}),
-    )
-    .await;
-    let srv = credentials(s(&msg["text"]))?;
-    panel::Panel::connect(app, srv.clone())
-        .await?
-        .inbounds()
-        .await?;
-    Ok(srv)
+pub async fn update_panel(app: &App, id: i64, original: Value, v: Value) -> Result<Value> {
+    db::run(&app.db,move|c|{
+            let tx=c.transaction()?;
+            let srv=one(&tx,"SELECT * FROM servers WHERE id=?",[id])?;
+            require(srv==original,"conflict")?;
+            let same=["host","protocol","port","web_base_path"].iter().all(|k|v[*k]==srv[*k]);
+            if !same{
+                let conflicts=one(&tx,"SELECT 1 FROM vpn_keys WHERE server_id=? UNION ALL SELECT 1 FROM server_capacity_reservations WHERE server_id=? LIMIT 1",[id,id])?;
+                require(conflicts.is_null(),"action_unavailable")?;
+            }
+            tx.execute("UPDATE servers SET name=?,host=?,port=?,web_base_path=?,protocol=?,login=?,password=?,api_token=?,panel_version=?,panel_checked_at=CURRENT_TIMESTAMP,selected_inbound_ids=CASE WHEN ? THEN selected_inbound_ids ELSE '[]' END WHERE id=?",
+            params![s(&v["name"]),s(&v["host"]),n(&v["port"]),s(&v["web_base_path"]),s(&v["protocol"]),s(&v["login"]),s(&v["password"]),v["api_token"].as_str(),s(&v["panel_version"]),same,id])?;
+            tx.commit()?;
+            Ok(())
+        }).await?;
+    Ok(page(
+        "✅ Подключение сохранено. Проверьте выбор инбаундов.",
+        vec![vec![
+            btn("Инбаунды", &format!("admin_inbounds:{id}")),
+            btn("К серверу", &format!("admin_server:{id}")),
+        ]],
+    ))
 }
 pub async fn edit(app: &App, chat: i64, args: &[&str], msg: &Value, prev: &Value) -> Result<Value> {
     let op = *args.get(1).ok_or(Fault("invalid_request"))?;
@@ -135,15 +120,12 @@ pub async fn edit(app: &App, chat: i64, args: &[&str], msg: &Value, prev: &Value
             format!("admin_server:{id}"),
             "Максимальное число пользователей. 0 снимает ограничение.",
         ),
-        "connection" => (format!("admin_server:{id}"), ENDPOINT),
+
         "desc" => (
             format!("admin_tariff:{id}"),
             "Описание тарифа. Для очистки отправьте знак минус.",
         ),
-        "term" => (
-            format!("admin_tariff:{id}"),
-            "Срок и момент активации. Например <code>30 day immediate</code>, <code>1 month first_use</code> или <code>6 hour first_use</code>.",
-        ),
+        "term" => (format!("admin_tariff:{id}"), "Срок тарифа"),
         "quota" => (
             format!("admin_tariff:{id}"),
             "Лимит трафика в ГиБ. 0 снимает ограничение.",
@@ -162,34 +144,15 @@ pub async fn edit(app: &App, chat: i64, args: &[&str], msg: &Value, prev: &Value
         return Ok(page(prompt, vec![vec![btn("Отмена", &back)]]));
     }
     require(prev["next"] == next, "access_denied")?;
-    if op == "connection" {
-        let original = panel::server(app, id).await?;
-        let v = connect(app, chat, msg).await?;
-        db::run(&app.db,move|c|{
-            let tx=c.transaction()?;
-            let srv=one(&tx,"SELECT * FROM servers WHERE id=?",[id])?;
-            require(srv==original,"conflict")?;
-            let same=["host","protocol","port","web_base_path"].iter().all(|k|v[*k]==srv[*k]);
-            if !same{
-                let conflicts=one(&tx,"SELECT 1 FROM vpn_keys WHERE server_id=? UNION ALL SELECT 1 FROM server_capacity_reservations WHERE server_id=? LIMIT 1",[id,id])?;
-                require(conflicts.is_null(),"action_unavailable")?;
-            }
-            tx.execute("UPDATE servers SET name=?,host=?,port=?,web_base_path=?,protocol=?,login=?,password=?,api_token=?,panel_version=?,panel_checked_at=CURRENT_TIMESTAMP,selected_inbound_ids=CASE WHEN ? THEN selected_inbound_ids ELSE '[]' END WHERE id=?",
-            params![s(&v["name"]),s(&v["host"]),n(&v["port"]),s(&v["web_base_path"]),s(&v["protocol"]),s(&v["login"]),s(&v["password"]),v["api_token"].as_str(),s(&v["panel_version"]),same,id])?;
-            tx.commit()?;
-            Ok(())
-        }).await?;
-    } else {
-        let op = op.to_string();
-        let text = s(&msg["text"]).trim().to_string();
-        db::run(&app.db, move |c| {
-            let tx = c.transaction()?;
-            save(&tx, &op, id, &text)?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await?;
-    }
+    let op = op.to_string();
+    let text = s(&msg["text"]).trim().to_string();
+    db::run(&app.db, move |c| {
+        let tx = c.transaction()?;
+        save(&tx, &op, id, &text)?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
     Ok(page(
         "✅ Изменения сохранены.",
         vec![vec![btn("⬅️ Назад", &back)]],
@@ -221,10 +184,5 @@ fn tariff_group_and_server_settings() -> Result<()> {
     assert_eq!(t["group_id"], 2);
     assert_eq!(t["max_ips"], 3);
     assert_eq!(t["traffic_limit_gb"], 5);
-    let server = credentials("QA | https://example.org/admin/ | token | 3.12.0")?;
-    assert_eq!(server["api_token"], "token");
-    let server = credentials("QA | https://example.org/ | login | pass | 3.12.0")?;
-    assert!(server["api_token"].is_null());
-    assert_eq!(server["login"], "login");
     Ok(())
 }

@@ -189,6 +189,14 @@ def server_setup_test(work,fixture):
     assert "Сервер добавлен" in step(923,action(keys,"save"))[0]
     with sqlite3.connect(dbfile) as db:
         assert db.execute("SELECT group_id,selected_inbound_ids FROM server_groups JOIN servers ON server_id=servers.id WHERE name='QA Login'").fetchall()==[(group,"[]")]
+    _,keys=step(930,f"admin_field:connection:{sid}")
+    step(931,action(keys,"edit_token"))
+    step(932,"QA Edited",True)
+    step(933,host+"/token",True)
+    _,keys=step(934,"local-api-key",True)
+    assert "сохранено" in step(935,action(keys,"save"))[0]
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT name,selected_inbound_ids FROM servers WHERE id=?",(sid,)).fetchone()==("QA Edited","[7]")
     print("Step-by-step server setup, validation, back, retry, authentication, groups and inbound selection passed")
 
 
@@ -420,18 +428,16 @@ def run(executable, fixture):
                     db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")
                 assert "admin_field:capacity:1" in screen(225,1,"admin_server:1")[1]
                 assert "admin_field:devices:2" in screen(226,1,"admin_tariff:2")[1]
-                for i, action, content in [(227,"capacity:1","11"),(229,"devices:2","3"),(231,"connection:1","Local | http://127.0.0.1:19245/qa/ | "+auth+" | 3.12.0")]:
+                for i, action, content in [(227,"capacity:1","11"),(229,"devices:2","3")]:
                     screen(i,1,"admin_field:"+action)
                     incoming.put({"update_id":i+1, "message":{"message_id":i+1,"from":{"id":1},
                                   "chat":{"id":1,"type":"private"},"text":content}})
-                    if action=="connection:1":
-                        assert outgoing.get(timeout=10)[0]=="deleteMessage"
                     view = outgoing.get(timeout=10)[1]
                     assert "сохранены" in view["text"] and auth not in str(view)
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     assert db.execute("SELECT max_users FROM servers WHERE id=1").fetchone()==(11,)
                     assert db.execute("SELECT max_ips FROM tariffs WHERE id=2").fetchone()==(3,)
-                print("Editing capacity, devices and validated panel credentials passed")
+                print("Editing capacity and devices passed")
                 assert "admin_cfg:sync:1" in screen(268,1,"admin_cfg:check:1")[1]
                 assert "✅" in screen(269,1,"admin_cfg:set:0:hwid")[0]
                 _, ids = screen(6,1,"admin_inbounds:1")
@@ -674,25 +680,73 @@ def run(executable, fixture):
             print("Cleanup journal and read-only preview protect positive balances")
             assert "admin_coupon_batch" in screen(575,1,"admin_codes:coupon")[1]
             screen(576,1,"admin_coupon_batch")
-            first=message(577,1,"20 | 14 | 500")
+            def click_form(i,body,op):
+                keys=[b["callback_data"] for row in body["reply_markup"]["inline_keyboard"] for b in row]
+                update(i,1,next(k for k in keys if k.endswith(":"+op)))
+                return outgoing.get(timeout=10)[1]
+            message(960,1,"20")
+            message(961,1,"14")
+            assert "Проверьте значение" in message(962,1,"501")["text"]
+            first=click_form(964,message(963,1,"500"),"save")
             last=outgoing.get(timeout=10)[1]
             assert "<pre>" in first["text"] and "<pre>" in last["text"] and max(len(d["text"]) for d in (first,last)) < 4096
             assert "admin_codes:coupon:8" in screen(578,1,"admin_codes:coupon")[1]
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                 assert db.execute("SELECT COUNT(DISTINCT code) FROM promo_codes WHERE source='admin_generated' AND activation_limit=1 AND snapshot_lifetime_days=14 AND discount_percent=20").fetchone()==(500,)
             screen(579,1,"admin_addpromo:promo")
-            detail=message(580,1,"Check123 | 25 | 0 | 0")
+            for i,v in enumerate(["Check123","25","0","0"]):
+                body=message(965+i,1,v)
+            detail=click_form(969,body,"save")
             assert "без срока" in detail["text"] and "∞" in detail["text"],detail
             change=next(b["callback_data"] for row in detail["reply_markup"]["inline_keyboard"] for b in row if b["callback_data"].endswith(":discount"))
             screen(581,1,change)
             assert "Скидка 33%" in message(582,1,"33")["text"]
             print("Batch of 500 single-use coupons, pagination, unlimited promo code and discount edit passed")
+            title,keys=screen(970,1,"admin_addtariff")
+            if "Название тарифа" not in title:
+                screen(971,1,next(k for k in keys if ":pick:" in k))
+            message(972,1,"Monthly QA")
+            assert "Проверьте значение" in message(973,1,"-5")["text"]
+            body=click_form(975,message(974,1,"199,90"),"pick:month")
+            body=click_form(977,message(976,1,"2"),"pick:first_use")
+            message(978,1,"100")
+            body=click_form(980,message(979,1,"3"),"back")
+            body=message(981,1,"4")
+            assert "Monthly QA" in body["text"] and "первом подключении" in body["text"]
+            click_form(982,body,"save")
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT duration_days,price_minor,traffic_limit_gb,max_ips,activation_mode FROM tariffs WHERE name='Monthly QA'").fetchall()==[(60,19990,100,4,"first_use")]
+                tariff=db.execute("SELECT id FROM tariffs WHERE name='Monthly QA'").fetchone()[0]
+            _,keys=screen(1001,1,f"admin_field:term:{tariff}")
+            screen(1002,1,next(k for k in keys if k.endswith(":pick:hour")))
+            assert "✅" in click_form(1004,message(1003,1,"12"),"save")["text"]
+            screen(1005,1,"admin_rate_edit")
+            message(1006,1,"USD")
+            click_form(1008,message(1007,1,"0.01"),"save")
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT duration_value,duration_unit,activation_mode FROM tariffs WHERE id=?",(tariff,)).fetchone()==(12,"hour","first_use")
+                assert db.execute("SELECT units_per_base FROM currency_rates WHERE target_currency='USD'").fetchone()
+            print("Tariff creation, validation, editing and currency rates passed")
+            screen(983,1,"admin_cfg:open:10")
+            body=click_form(985,message(984,1,"Меню"),"choose:3")
+            body=click_form(986,body,"default")
+            assert "Подписка" in body["text"]
+            body=click_form(987,body,"row")
+            body=click_form(988,body,"choose:1")
+            body=message(989,1,"Вопросы")
+            assert "✅" in click_form(990,body,"save")["text"]
+            screen(991,1,"admin_cfg:open:10")
+            message(992,1,"-")
             screen(810, 87654, "/start")
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                 db.execute("UPDATE users SET personal_balance=10000 WHERE telegram_id=87654")
                 uid=db.execute("SELECT id FROM users WHERE telegram_id=87654").fetchone()[0]
                 kid=db.execute("INSERT INTO vpn_keys(user_id,tariff_id,traffic_used,traffic_limit,max_ips_override,custom_name) VALUES(?,1,123,1073741824,2,'Phone')",(uid,)).lastrowid
                 db.execute("UPDATE settings SET value='0' WHERE key='referral_enabled'")
+            screen(1010,1,f"admin_k:custom:{uid}:{kid}")
+            message(1011,1,"50")
+            message(1012,1,"30")
+            assert "50 ГиБ" in message(1013,1,"3")["text"]
             for idx,price in enumerate(["12,50","5","25"]):
                 screen(820+2*idx,1,f"admin_cfg:open:{idx+30}")
                 message(821+2*idx,1,price)

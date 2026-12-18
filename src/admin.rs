@@ -1,3 +1,4 @@
+mod form;
 mod server_add;
 use crate::*;
 use std::collections::BTreeSet;
@@ -198,6 +199,15 @@ pub async fn handle(
     previous: Value,
 ) -> Result<Value> {
     require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+    form::handle(app, chat, command, message, previous).await
+}
+async fn dispatch(
+    app: &App,
+    chat: i64,
+    command: &str,
+    message: &Value,
+    previous: Value,
+) -> Result<Value> {
     let command = if matches!(command, "admin_cfg:list" | "admin_cfg") {
         "admin_bot_settings"
     } else {
@@ -241,6 +251,9 @@ pub async fn handle(
     }
     if action == "admin_k" {
         return admin_keys::handle(app, chat, &args, message, &previous).await;
+    }
+    if matches!(args.as_slice(), ["admin_field", "connection", _]) {
+        return server_add::handle(app, chat, &args, message, previous).await;
     }
     if matches!(action, "admin_field" | "admin_store") {
         return catalog_admin::edit(app, chat, &args, message, &previous).await;
@@ -290,10 +303,6 @@ pub async fn handle(
         return server_add::handle(app, chat, &args, message, previous).await;
     }
     let prompt: Option<(String, String)> = match action {
-        "admin_addtariff" => Some((
-            "admin_newtariff".into(),
-            "Название | 30 day | 100.00 | ГБ | IP | ID группы | immediate / first_use".into(),
-        )),
         "admin_addgroup" => Some(("admin_newgroup".into(), "📂 Название группы".into())),
         "admin_adduser" => Some(("admin_newuser".into(), "Telegram ID".into())),
         "admin_find" => Some((
@@ -308,7 +317,6 @@ pub async fn handle(
     if let Some((next, label)) = prompt {
         remember(app, chat, json!({"next":next})).await;
         let parent = match action {
-            "admin_addtariff" => "admin_tariffs".into(),
             "admin_addgroup" => "admin_groups".into(),
             "admin_adduser" | "admin_find" => "admin_users".into(),
             "admin_credit" => format!("admin_user:{id}"),
