@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.0-beta.6
+default_release=rust-v0.1.0-beta.7
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -185,6 +185,12 @@ run_action() {
         bash "$0" "$@"
     fi
 }
+instance_service() {
+    local service=$1 folder=$2 account=$3
+    [[ -f $service && ! -L $service ]] &&
+        grep -Fxq "User=$account" "$service" &&
+        grep -Fq "$folder/" "$service"
+}
 managed_service() {
     local service=$1 folder=$2 account=$3
     [[ -f $service && ! -L $service && -d $folder && ! -L $folder ]] || return 1
@@ -198,25 +204,55 @@ managed_service() {
             grep -Fxq "ExecStart=$folder/venv/bin/python $folder/app/main.py" "$service"
     fi
 }
-list_instances() {
-    local name service prefix account state
-    instances=()
-    printf '\nУстановленные экземпляры\n'
-    for service in /etc/systemd/system/{wtpn,yadrenovpn}-*.service; do
-        name=${service##*/}
-        prefix=${name%%-*}
-        name=${name#*-}
-        name=${name%.service}
-        [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || continue
-        account=wtpn-$name
-        if [[ $prefix == yadrenovpn ]]; then account=yadreno-$name; fi
-        managed_service "$service" "/opt/$prefix/$name" "$account" || continue
-        instances+=("$name")
-        state=$(systemctl is-active "${service##*/}" || :)
-        case $state in active) state=работает;; inactive) state=остановлен;; failed) state=ошибка;; esac
-        printf '%2d. %-22s %s\n' "${#instances[@]}" "$name" "$state"
+# An instance can outlive its unit file. Discovery must not rely on the
+# exact ExecStart signature required for destructive operations.
+instance_files() {
+    local folder=$1 file
+    for file in "$folder/rust-config.json" "$folder/instance.json" "$folder/data/vpn_bot.db"; do
+        [[ ! -L $file && -f $file ]] && return 0
     done
-    if (( ! ${#instances[@]} )); then printf 'Нет установленных ботов\n'; fi
+    return 1
+}
+list_instances() {
+    local LC_ALL=C prefix root folder name unit service account state note
+    instances=()
+    removable=()
+    printf '\nУстановленные экземпляры\n'
+    for prefix in wtpn yadrenovpn; do
+        root=/opt/$prefix
+        [[ -d $root && ! -L $root ]] || continue
+        for folder in "$root"/*; do
+            [[ -d $folder && ! -L $folder && ! -L $folder/data ]] || continue
+            name=${folder##*/}
+            [[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || continue
+            unit=$prefix-$name.service
+            service=/etc/systemd/system/$unit
+            account=wtpn-$name
+            if [[ $prefix == yadrenovpn ]]; then account=yadreno-$name; fi
+
+            note=
+            if managed_service "$service" "$folder" "$account"; then
+                removable+=("$prefix/$name")
+            elif instance_files "$folder" || instance_service "$service" "$folder" "$account"; then
+                note=' · нестандартная служба, удаление отключено'
+                if [[ ! -f $service ]]; then note=' · нет локального файла службы, удаление отключено'; fi
+            else
+                continue
+            fi
+            instances+=("$prefix/$name")
+            state=$(systemctl is-active "$unit" 2>/dev/null || :)
+            case $state in
+                active) state=работает ;;
+                inactive) state=остановлен ;;
+                failed) state=ошибка ;;
+                activating) state=запускается ;;
+                deactivating) state=останавливается ;;
+                *) state='статус неизвестен' ;;
+            esac
+            printf '%2d. %s · %s · %s%s\n' "${#instances[@]}" "$name" "$prefix" "$state" "$note"
+        done
+    done
+    if (( ! ${#instances[@]} )); then printf 'Нет установленных ботов в /opt/wtpn и /opt/yadrenovpn\n'; fi
 }
 remove_instance() {
     managed_service "$service" "$folder" "$account" || fail "Неизвестная служба $unit"
@@ -254,20 +290,21 @@ remove_instance() {
     printf 'Удалён экземпляр %s\n' "$name"
 }
 menu() {
-    local choice action name source tmp lang admins token port host
+    local choice action name selected source tmp lang admins token port host
     while true; do
-        list_instances
         printf '\nWTPN · Русское меню\n1) Установить экземпляр  2) Список и статус  3) Запустить  4) Остановить\n5) Перезапустить  6) Журнал  7) Домен сайта и Mini App  8) Отключить сайт\n9) Обновить  10) Откат  11) Восстановить базу\n12) Удалить один экземпляр  13) Удалить все экземпляры  0) Выход\n'
+        list_instances
         read -rp 'Действие > ' choice || return 0
         case $choice in
             0) return 0 ;;
             2) continue ;;
             13)
-                (( ${#instances[@]} )) || continue
-                printf 'Будут удалены все перечисленные боты, их базы, настройки, сертификаты и резервные копии экземпляров.\n'
+                if (( ! ${#removable[@]} )); then printf 'Нет экземпляров для удаления\n'; continue; fi
+                printf 'Будут удалены только следующие боты, их базы, настройки, сертификаты и резервные копии экземпляров.\n'
+                printf '  %s\n' "${removable[@]}"
                 read -rp 'Для подтверждения введите УДАЛИТЬ ВСЕ > ' action
                 if [[ $action == 'УДАЛИТЬ ВСЕ' ]]; then
-                    for name in "${instances[@]}"; do run_action remove "$name" "$name" || break; done
+                    for selected in "${removable[@]}"; do run_action remove "$selected" "${selected#*/}" || break; done
                 fi
                 continue ;;
             1|3|4|5|6|7|8|9|10|11|12) ;;
@@ -275,13 +312,21 @@ menu() {
         esac
         if [[ $choice == 1 ]]; then
             read -rp 'Имя экземпляра > ' name
+            [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
         else
             (( ${#instances[@]} )) || continue
             read -rp 'Номер экземпляра > ' action
             if [[ ! $action =~ ^[1-9][0-9]{0,5}$ ]] || (( action > ${#instances[@]} )); then printf 'Неверный номер\n'; continue; fi
-            name=${instances[action-1]}
+            selected=${instances[action-1]}
+            name=${selected#*/}
+            if [[ $choice == 12 ]]; then
+                local allowed=no item
+                for item in "${removable[@]}"; do
+                    if [[ $selected == "$item" ]]; then allowed=yes; break; fi
+                done
+                if [[ $allowed == no ]]; then printf 'Удаление отключено. Проверьте службу %s.\n' "$selected"; continue; fi
+            fi
         fi
-        [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
         case $choice in
             1)
                 read -rp "Тег или каталог с архивом [$default_release] > " source
@@ -303,30 +348,30 @@ menu() {
                 rm -f -- "$tmp"; trap - EXIT ;;
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
-                run_action "$action" "$name" || : ;;
+                run_action "$action" "$selected" || : ;;
             7) read -rp 'Домен без https:// > ' host
                read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " action
                case $action in
-                    1) run_action web "$name" "$host" external || : ;;
+                    1) run_action web "$selected" "$host" external || : ;;
                     2) read -rp 'Полная цепочка сертификата > ' source
                        read -rp 'Закрытый ключ > ' tmp
-                       run_action web "$name" "$host" pem "$source" "$tmp" || : ;;
+                       run_action web "$selected" "$host" pem "$source" "$tmp" || : ;;
                     3) read -rp 'Адрес электронной почты > ' source
                        read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " action
-                       if [[ $action == ДА ]]; then run_action web "$name" "$host" acme "$source" --accept-tos || :; fi ;;
+                       if [[ $action == ДА ]]; then run_action web "$selected" "$host" acme "$source" --accept-tos || :; fi ;;
                esac ;;
-            8) run_action web-off "$name" || : ;;
+            8) run_action web-off "$selected" || : ;;
             9) read -rp "Тег или каталог с архивом [$default_release] > " source
                source=${source:-$default_release}
-               run_action upgrade "$name" "$source" || : ;;
+               run_action upgrade "$selected" "$source" || : ;;
             10) read -rp 'Для отката данных повторите имя > ' action
-                if [[ $action == "$name" ]]; then run_action rollback "$name" || :; fi ;;
-            12) printf 'Будут удалены бот %s, база, настройки, сертификаты и резервные копии экземпляра.\n' "$name"
+                if [[ $action == "$name" ]]; then run_action rollback "$selected" || :; fi ;;
+            12) printf 'Будут удалены бот %s, база, настройки, сертификаты и резервные копии экземпляра.\n' "$selected"
                 read -rp 'Для удаления повторите имя > ' action
-                if [[ $action == "$name" ]]; then run_action remove "$name" "$action" || :; fi ;;
+                if [[ $action == "$name" ]]; then run_action remove "$selected" "$action" || :; fi ;;
             11) read -rp 'Путь к сохранённой базе SQLite > ' source
                 read -rp 'Для замены базы повторите имя > ' action
-                if [[ $action == "$name" ]]; then run_action restore-db "$name" "$source" || :; fi ;;
+                if [[ $action == "$name" ]]; then run_action restore-db "$selected" "$source" || :; fi ;;
         esac
     done
 }
@@ -336,14 +381,27 @@ action=${1:-}
 name=${2:-}
 source=${3:-}
 config=${4:-}
-[[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || fail "Укажите имя экземпляра"
-# Existing installations retain their service, user and snapshot names.
-prefix=wtpn
+# Numbered menu choices carry the installation root as well as the name.
+# Bare names remain supported by the command line.
+prefix=
+if [[ $action == install ]]; then
+    [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || fail "Укажите имя экземпляра"
+elif [[ $name == */* ]]; then
+    prefix=${name%%/*}
+    name=${name#*/}
+    [[ $prefix == wtpn || $prefix == yadrenovpn ]] || fail "Неизвестный каталог экземпляра"
+fi
+[[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || fail "Укажите имя экземпляра"
+if [[ -z $prefix ]]; then
+    prefix=wtpn
+    if [[ -e /opt/yadrenovpn/$name || -e /etc/systemd/system/yadrenovpn-$name.service ]]; then
+        [[ ! -e /opt/wtpn/$name && ! -e /etc/systemd/system/wtpn-$name.service ]] || fail "Совпадают имена двух экземпляров. Выберите номер в меню"
+        prefix=yadrenovpn
+    fi
+fi
 account=wtpn-$name
 brand=WTPN
-if [[ -e /opt/yadrenovpn/$name || -e /etc/systemd/system/yadrenovpn-$name.service ]]; then
-    [[ ! -e /opt/wtpn/$name && ! -e /etc/systemd/system/wtpn-$name.service ]] || fail "Совпадают имена двух экземпляров"
-    prefix=yadrenovpn
+if [[ $prefix == yadrenovpn ]]; then
     account=yadreno-$name
     brand=YadrenoVPN
 fi
@@ -386,12 +444,12 @@ case "$action" in
     install) [[ $exists == 0 && ! -e $service && -f $config ]] || fail "install NAME VERSION CONFIG.json требует новый экземпляр и конфигурацию" ;;
     remove) remove_instance; exit 0 ;;
     start|stop|restart|status|logs)
-        [[ -f $service && -d $folder ]] || fail "Нет экземпляра"
+        [[ -f $service && -d $folder ]] || fail "Не найден каталог экземпляра или файл $service"
+        instance_service "$service" "$folder" "$account" || fail "Служба не соответствует экземпляру"
         if [[ $action == logs ]]; then exec journalctl -u "$unit" --no-pager -n 100; fi
         exec systemctl "$action" "$unit" ;;
     upgrade|rollback|restore-db|web|web-off) [[ -f $service && -d $folder/data && -f $folder/data/vpn_bot.db ]] || fail "Не найдена старая установка"
-        grep -Fxq "User=$account" "$service" || fail "Неизвестный владелец службы"
-        grep -Fq "$folder/" "$service" || fail "Путь экземпляра не соответствует службе" ;;
+        instance_service "$service" "$folder" "$account" || fail "Служба не соответствует экземпляру" ;;
     *) fail "install NAME VERSION CONFIG.json | upgrade NAME VERSION | rollback NAME" ;;
 esac
 if ! command -v curl >/dev/null || ! command -v tar >/dev/null || ! command -v gzip >/dev/null || ! command -v runuser >/dev/null || ! command -v flock >/dev/null || ! command -v useradd >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
