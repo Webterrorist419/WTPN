@@ -325,7 +325,7 @@ pub async fn handle(
     if op == "show" {
         let active = db::run(&app.db, move |c| api::summary(c, uid, kid)).await?;
         require(active["state"] == "active", "action_unavailable")?;
-        let mut v = telegram::delivery(app, uid, kid, false).await?;
+        let mut v = telegram::delivery(app, uid, kid).await?;
         v["reply_markup"]["inline_keyboard"] = json!([
             [v["reply_markup"]["inline_keyboard"][0][0]],
             back,

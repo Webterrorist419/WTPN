@@ -343,23 +343,11 @@ Detailed instructions for setting up a VPN👇 https://telegra.ph/Kak-nastroit-V
 ---
 Developer @plushkin_blog
 ---',NULL,NULL,'[{"id": "btn_news", "label": "📢 News", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "url", "action_value": "https://%telegram_link_domain%/plushkin_blog"}, {"id": "btn_support", "label": "💬 Support", "color": "secondary", "row": 0, "col": 1, "is_hidden": false, "action_type": "url", "action_value": "https://%telegram_link_domain%/plushkin_chat"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,NULL,NULL,'[]','[]','core');
-INSERT INTO "pages" VALUES('key_delivery','✅ <b>Your VPN key!</b>
-
-%ключ_для_копирования%
-☝️ Click to copy.
-
-📱 <b>Instructions:</b>
-1. Copy the link or scan the QR code.
-2. Import it into your VPN client. Use the instructions button below to find a suitable client.
-3. Click connect!',NULL,NULL,'[{"id": "btn_help", "label": "📄 Instructions", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_help"}, {"id": "btn_my_keys", "label": "🔑 My keys", "color": "secondary", "row": 0, "col": 1, "is_hidden": false, "action_type": "internal", "action_value": "cmd_my_keys"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,CURRENT_TIMESTAMP,NULL,'[]','[]','core');
+INSERT INTO "pages" VALUES('key_delivery','🔑 Subscription',NULL,NULL,'[{"id": "btn_help", "label": "📄 Instructions", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_help"}, {"id": "btn_my_keys", "label": "🔑 My keys", "color": "secondary", "row": 0, "col": 1, "is_hidden": false, "action_type": "internal", "action_value": "cmd_my_keys"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,CURRENT_TIMESTAMP,NULL,'[]','[]','core');
 INSERT INTO "pages" VALUES('key_delivery_failed','❌ <b>Error issuing key</b>
 
 Try later or contact support.',NULL,NULL,'[{"id": "btn_my_keys", "label": "🔑 My keys", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_my_keys"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,CURRENT_TIMESTAMP,NULL,'[]','[]','core');
-INSERT INTO "pages" VALUES('key_delivery_partial','📋 <b>Your VPN key</b>
-
-%ключ_для_копирования%
-
-⚠️ The full configuration could not be obtained. Please try again later.',NULL,NULL,'[{"id": "btn_my_keys", "label": "🔑 My keys", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_my_keys"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,CURRENT_TIMESTAMP,NULL,'[]','[]','core');
+INSERT INTO "pages" VALUES('key_delivery_partial','⚠️ The full configuration could not be obtained. Please try again later.',NULL,NULL,'[{"id": "btn_my_keys", "label": "🔑 My keys", "color": "secondary", "row": 0, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_my_keys"}, {"id": "btn_back_main", "label": "🈴 Home", "color": "secondary", "row": 1, "col": 0, "is_hidden": false, "action_type": "internal", "action_value": "cmd_back_main"}]',NULL,NULL,NULL,CURRENT_TIMESTAMP,NULL,'[]','[]','core');
 INSERT INTO "pages" VALUES('key_details','🔑 <b>%key(field=name)%</b>
 
 <b>Status:</b> %key(field=status)%

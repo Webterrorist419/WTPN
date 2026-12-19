@@ -21,6 +21,15 @@ pub(crate) fn page_buttons(row: &Value) -> Vec<Value> {
     layout
 }
 
+pub fn delivery_title(c: &Connection, seed: &Value) -> Result<String> {
+    let title = setting(c, "telegram_delivery_title")?;
+    Ok(if title.trim().is_empty() {
+        s(&seed["page.key_delivery.text"]).to_owned()
+    } else {
+        title
+    })
+}
+
 fn expand(text: &str, values: &BTreeMap<String, String>) -> String {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"%([\pL\d_().=:-]+)%").unwrap());
@@ -390,10 +399,6 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 setting(c, "base_currency")?
             ),
         ),
-        (
-            "ключ_для_копирования",
-            format!("<code>{}</code>", html(s(&ctx["access"]["url"]))),
-        ),
         ("promo_code", html(s(&ctx["promo"]["code"]))),
         (
             "discount_percent",
@@ -490,7 +495,13 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         action.insert("btn_intent_cancel".into(), format!("cancel:{id}"));
         action.insert("btn_intent_methods".into(), format!("methods:{id}"));
     }
-    let text = expand(s(&raw["text"]), &vars);
+    // Older databases may still contain the full QR card and custom attachments.
+    let delivery = matches!(view, "key_delivery" | "key_delivery_partial");
+    let text = match view {
+        "key_delivery" => expand(&delivery_title(c, &app.seed)?, &vars),
+        "key_delivery_partial" => s(&app.seed["page.key_delivery_partial.text"]).to_owned(),
+        _ => expand(s(&raw["text"]), &vars),
+    };
     let mut buttons = page_buttons(&raw);
     if view.starts_with("payment_method_select") {
         for method in provider::methods(c, view == "payment_method_select_topup")? {
@@ -639,7 +650,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         kb.push(vec![btn("⚙️ Админ-панель", "admin_panel")]);
     }
     let mut result = page(&text, kb);
-    if !s(&raw["media"]).is_empty() {
+    if !delivery && !s(&raw["media"]).is_empty() {
         result["media"] = json!({"kind":raw["kind"],"file":raw["media"]});
     }
     Ok(result)

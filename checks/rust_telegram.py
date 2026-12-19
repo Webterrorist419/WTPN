@@ -71,6 +71,9 @@ class Telegram(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith(("/token/", "/login-test/")):
             return self.wizard_panel()
+        if self.path == "/qa/panel/api/setting/all":
+            return self.panel({"subEnable":True,"subURI":"https://vpn.test/plain/",
+                               "subJsonEnable":True,"subJsonURI":"https://vpn.test/json/"})
         if self.path.startswith("/qa/"):
             self.panel(self.server.devices if self.path.endswith("/hwids/phone") else {})
             return
@@ -440,8 +443,12 @@ def run(executable, fixture):
             assert method=="sendPhoto" and preview["photo"]=="large"
             assert "Hello " in screen(1165,1,"admin_text:main:remove")[0]
             assert "Hello " in screen(1166,2,"/start")[0]
-            screen(1167,1,"admin_text:key_delivery")
-            assert "QR" in posted(1168,video={"file_id":"demo"})[1]["text"]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE pages SET text_custom='QR https://old.test', image_custom='old' WHERE page_key='key_delivery'")
+            assert screen(1167,1,"admin_text:key_delivery")[0] == "🔑 Подписка"
+            assert "только текст" in posted(1168,video={"file_id":"demo"})[1]["text"]
+            title, buttons = screen(1869,2,"page:key_delivery")
+            assert title == "🔑 Подписка" and list(buttons) == ["cmd_help","cmd_my_keys","cmd_back_main"]
             screen(1169,1,"admin_text:news:url")
             assert "Проверьте" in message(1170,1,"javascript:void(0)")["text"]
             assert "https://example.org/news" in message(1171,1,"https://example.org/news")["text"]
@@ -518,16 +525,18 @@ def run(executable, fixture):
                 assert "☑" in selected["admin_select:1:1"]["text"]
                 screen(8,1,"admin_save:1")
                 assert "activate:1" in screen(9,2,"cmd_trial")[1]
-                update(10,2,"activate:1")
-                assert outgoing.get(timeout=15)[0] == "sendPhoto"
+                title, trial_buttons = screen(10,2,"activate:1")
+                assert title == "🔑 Подписка"
+                assert list(trial_buttons)[1:] == ["cmd_help","cmd_my_keys","cmd_back_main"]
+                assert next(iter(trial_buttons.values()))["url"]
                 assert "renew:1" in screen(11,2,"cmd_my_keys")[1]
                 assert "replace:1" in screen(12,2,"key:1")[1]
                 assert "confirm:1:1" in screen(13,2,"replace:1")[1]
                 assert "recreate:1:1" in screen(14,2,"confirm:1:1")[1]
                 text, buttons = screen(15,2,"recreate:1:1")
-                assert "http" not in text and "QR" not in text
+                assert text == "🔑 Подписка" and list(buttons) == list(trial_buttons)
                 assert any(x.get("url") and x.get("style")=="success" for x in buttons.values())
-                print("Admin inbound selection, trial QR and QR-free replacement passed")
+                print("Admin inbound selection, trial and replacement without QR passed")
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     db.execute("UPDATE settings SET value='1' WHERE key='stars_enabled'")
                 assert "tariff:1:2" in screen(16, 2, "renew:1")[1]
@@ -547,7 +556,9 @@ def run(executable, fixture):
                         "message_id": i, "chat": {"id": 2, "type": "private"},
                         "from": {"id": 2, "username": "qa_user"}, "successful_payment": dict(
                             receipt, telegram_payment_charge_id="local-stars-receipt")}})
-                    assert outgoing.get(timeout=15)[0] == "sendPhoto"
+                    method, paid = outgoing.get(timeout=15)
+                    assert method in ("sendMessage","editMessageText") and paid["text"] == "🔑 Подписка"
+                    assert paid["reply_markup"]["inline_keyboard"][0][0]["url"]
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     assert db.execute("SELECT count(*) FROM vpn_keys").fetchone() == (1,)
                     assert db.execute("SELECT status FROM payments WHERE order_id=?", (invoice["payload"],)).fetchone() == ("paid",)
@@ -840,6 +851,10 @@ def run(executable, fixture):
                 sid=db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version)
                                   VALUES('Fixture','127.0.0.1',?,'/qa/','','','http','local','3.12.0')""",(fixture.server_port,)).lastrowid
                 db.execute("UPDATE vpn_keys SET server_id=?,panel_email='phone',sub_id='qaPhone' WHERE id=?",(sid,kid))
+            title, buttons = screen(1850,1,f"admin_k:show:{uid}:{kid}")
+            assert title == "🔑 Подписка", title
+            assert any(b.get("url","").endswith("/qaPhone") and b.get("style")=="success" for b in buttons.values()), buttons
+            print("Subscription button without legacy link, media or instructions passed")
             assert f"devices:{kid}" in screen(850,87654,"cmd_my_keys")[1]
             action=f"device:{kid}:17"
             assert action in screen(851,87654,f"devices:{kid}")[1]

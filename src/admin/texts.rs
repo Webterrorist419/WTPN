@@ -90,7 +90,7 @@ fn attachment(msg: &Value) -> Option<(&'static str, &str)> {
     None
 }
 
-fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
+fn message(c: &Connection, seed: &Value, key: &str, op: &str, msg: &Value) -> Result<Value> {
     require(KEYS.contains(&key), BAD)?;
     let row = one(
         c,
@@ -101,19 +101,20 @@ fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
     let mut text = s(&row["text"]).to_owned();
     let mut kind = s(&row["kind"]);
     let mut file = s(&row["file"]);
-    let qr = key == "key_delivery";
+    let title_only = key == "key_delivery";
+    if title_only {
+        text = pages::delivery_title(c, seed)?;
+        file = "";
+    }
     let open = format!("admin_text:{key}");
     let nav = vec![line("⬅️ К сообщению", &open)];
     if op == "help" {
         let extra = match key {
             "main" | "prepayment" => "\n%tariffs% — список тарифов с ценами",
-            "key_delivery" => {
-                "\n%ключ_для_копирования% — ссылка на подписку\n%key(field=tariff)% — тариф\n%key(field=expires_at)% — срок действия\n%key(field=traffic)% — трафик"
-            }
             _ => "",
         };
-        let tip = if qr {
-            "Отправьте текст. QR-код бот прикрепит сам."
+        let tip = if title_only {
+            "Отправьте короткий заголовок над кнопками подписки."
         } else {
             "Отправьте текст, фото, видео или GIF. Новый текст сохраняет вложение. Вложение без подписи сохраняет текст."
         };
@@ -127,11 +128,8 @@ fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
     if op == "save" {
         let media = attachment(msg);
         if let Some((ty, id)) = media {
-            if qr {
-                return Ok(page(
-                    "Для выдачи подписки отправьте только текст. QR-код добавляется автоматически.",
-                    nav,
-                ));
+            if title_only {
+                return Ok(page("Для заголовка подписки отправьте только текст.", nav));
             }
             kind = ty;
             file = id;
@@ -142,14 +140,18 @@ fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
         if !updated.trim().is_empty() {
             text = updated;
         }
-        if (qr || !file.is_empty()) && text.encode_utf16().count() > 1024 {
+        if (title_only || !file.is_empty()) && text.encode_utf16().count() > 1024 {
             return Ok(page(
-                "Сократите подпись к медиа до 1024 символов с учётом форматирования.",
+                "Сократите текст до 1024 символов с учётом форматирования.",
                 nav,
             ));
         }
-        c.execute("UPDATE pages SET text_custom=?,image_custom=?,media_type_custom=?,updated_at=CURRENT_TIMESTAMP WHERE page_key=?",params![text,file,kind,key])?;
-    } else if op == "remove" && !qr {
+        if title_only {
+            set(c, "telegram_delivery_title", &text)?;
+        } else {
+            c.execute("UPDATE pages SET text_custom=?,image_custom=?,media_type_custom=?,updated_at=CURRENT_TIMESTAMP WHERE page_key=?",params![text,file,kind,key])?;
+        }
+    } else if op == "remove" && !title_only {
         c.execute("UPDATE pages SET image_custom='',media_type_custom='',updated_at=CURRENT_TIMESTAMP WHERE page_key=?",[key])?;
         file = "";
     } else {
@@ -159,7 +161,7 @@ fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
         btn("⬅️ Назад", BACK),
         btn("🈴 На главную", "cmd_back_main"),
     ]];
-    if !file.is_empty() && !qr {
+    if !file.is_empty() && !title_only {
         kb.push(line("🗑 Удалить медиа", &format!("{open}:remove")));
     }
     kb.push(line(
@@ -174,7 +176,7 @@ fn message(c: &Connection, key: &str, op: &str, msg: &Value) -> Result<Value> {
         },
         kb,
     );
-    if !file.is_empty() && !qr {
+    if !file.is_empty() && !title_only {
         result["media"] = json!({"kind":kind,"file":file});
     }
     Ok(result)
@@ -290,10 +292,11 @@ pub(super) async fn handle(
     let mode = op.to_string();
     let target = key.to_string();
     let data = msg.clone();
+    let seed = app.seed.clone();
     let (view, next) = db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         let result = if is_text {
-            (message(&tx, &target, &mode, &data)?, Some("save"))
+            (message(&tx, &seed, &target, &mode, &data)?, Some("save"))
         } else {
             link(&tx, &target, &mode, s(&data["text"]).trim())?
         };

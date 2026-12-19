@@ -545,7 +545,7 @@ async fn user_action(
             } else {
                 ctx["kid"] = r["key_id"].clone();
                 if r["state"] == "ready" {
-                    return delivery(app, uid, n(&r["key_id"]), false).await;
+                    return delivery(app, uid, n(&r["key_id"])).await;
                 }
                 "key_details"
             }
@@ -590,7 +590,7 @@ async fn user_action(
                 idem,
             )
             .await?;
-            return delivery(app, uid, key, replaced).await;
+            return delivery(app, uid, key).await;
         }
         ["renew", _] => "payment_tariff_select",
         ["tariff", _, _] => "payment_method_select",
@@ -679,7 +679,7 @@ pub async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) ->
             )
             .await?
         } else if v["access_status"] == "ready" {
-            let mut view = delivery(app, uid, n(&v["subscription_id"]), false).await?;
+            let mut view = delivery(app, uid, n(&v["subscription_id"])).await?;
             if !coupon.is_empty() {
                 view["text"] = json!(format!("{}\n\n{coupon}", s(&view["text"])));
             }
@@ -724,21 +724,10 @@ pub async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) ->
     }
     Ok(result)
 }
-pub async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<Value> {
+pub async fn delivery(app: &App, uid: i64, kid: i64) -> Result<Value> {
     let access = keys::read(app, uid, kid, "access").await?;
     let mut v = render(app, uid, "key_delivery", json!({"kid":kid,"access":access})).await?;
     v["reply_markup"]["inline_keyboard"].as_array_mut().context("keyboard")?.insert(0,json!([{"text":app.seed["page.key_details.button.btn_key_show_subscription"],"url":access["url"],"style":"success"}]));
-    if replaced {
-        v["text"] = json!(
-            s(&app.seed["page.key_delivery.text"])
-                .lines()
-                .next()
-                .unwrap_or("✅")
-        );
-        v.as_object_mut().unwrap().remove("media");
-    } else {
-        v["qr"] = access["url"].clone();
-    }
     Ok(v)
 }
 pub async fn render(app: &App, uid: i64, screen: &str, ctx: Value) -> Result<Value> {
