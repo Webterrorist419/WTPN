@@ -412,7 +412,11 @@ async fn dispatch(
                 tx.execute("INSERT INTO tariffs(name,duration_days,duration_value,duration_unit,activation_mode,traffic_limit_gb,max_ips,price_minor,group_id,is_active) VALUES(?,?,?,?,?,?,?,?,?,1)",params![fields[0],days,duration,unit,if unit=="hour"{"first_use"}else{fields[6]},gb,ips,price,fields[5].parse::<i64>()?])?;
                 tab="admin_tariffs";
             },
-            "admin_settrial"=>{tx.execute("UPDATE trial_offers SET tariff_id=?,is_enabled=1 WHERE is_primary=1",[id])?;tab="admin_trials";},
+            "admin_settrial"=>{
+                require(!one(&tx,"SELECT id FROM tariffs WHERE id=? AND is_deleted=0 AND system_type IS NULL",[id])?.is_null(),"tariff_unavailable")?;
+                tx.execute("INSERT INTO trial_offers(tariff_id,is_primary,is_enabled) VALUES(?,1,1) ON CONFLICT(is_primary) WHERE is_primary=1 DO UPDATE SET tariff_id=excluded.tariff_id,is_enabled=1",[id])?;
+                tab="admin_trials";
+            },
             "admin_trialoff"=>{tx.execute("UPDATE trial_offers SET is_enabled=0",[])?;tab="admin_trials";},
             "admin_scope"=>{set(&tx,"trial_usage_scope",if setting(&tx,"trial_usage_scope")?=="once_per_user"{"once_per_group"}else{"once_per_user"})?;tab="admin_trials";},
             "admin_toggle_server"=>{tx.execute("UPDATE servers SET is_active=1-is_active WHERE id=?",[id])?;tab="admin_server";},
@@ -514,16 +518,32 @@ async fn dispatch(
                 parent="admin_payments".into();
                 if tab=="admin_pick"{parent=format!("admin_user:{id}");}
                 title=tr(if tab=="admin_trials"{"admin_payments.payments_menu_kb.7"}else{"admin_payments.payments_menu_kb.5"});
+                let mut active_trial=None;
+                if tab=="admin_trials" {
+                    let trial=one(&tx,"SELECT t.id,t.name,g.name AS group_name FROM trial_offers o JOIN tariffs t ON t.id=o.tariff_id LEFT JOIN tariff_groups g ON g.id=t.group_id WHERE o.is_primary=1 AND o.is_enabled=1 AND t.is_deleted=0 AND t.system_type IS NULL",[])?;
+                    active_trial=trial["id"].as_i64();
+                    if active_trial.is_some(){
+                        title.push_str(&format!("\n\n🟢 Включена · <b>{}</b>\n📂 Группа — {}",html(&name(&trial)),html(s(&trial["group_name"]))));
+                    }else{
+                        title.push_str("\n\n🔴 Отключена");
+                    }
+                    title.push_str("\n\nВыберите тариф для бесплатной выдачи. Цена указана для справки.");
+                }
                 for r in rows(&tx,"SELECT id,name,price_minor FROM tariffs WHERE is_deleted=0 AND system_type IS NULL ORDER BY display_order,id",[])?{
                     let data=match tab{"admin_trials"=>format!("admin_settrial:{}",r["id"]),"admin_pick"=>format!("admin_grant:{id}:{}",r["id"]),_=>format!("admin_tariff:{}",r["id"])};
-                    buttons.push(line(&format!("{} · {}",name(&r),amount(n(&r["price_minor"]))),&data));
+                    let mark=if active_trial==Some(n(&r["id"])){"✅ "}else{""};
+                    buttons.push(line(&format!("{mark}{} · {}",name(&r),amount(n(&r["price_minor"]))),&data));
                 }
                 if tab=="admin_pick" {
                     paginate(&mut buttons,&format!("admin_pick:{id}"),numeric(2));
                 } else {
                     paginate(&mut buttons,tab,if tab==args[0]{id}else{0});
                 }
-                if tab=="admin_trials"{buttons.push(vec![btn("⏸ Отключить","admin_trialoff"),btn(if setting(&tx,"trial_usage_scope")?=="once_per_user"{"Раз на пользователя"}else{"Раз на группу"},"admin_scope")]);}
+                if tab=="admin_trials"{
+                    if active_trial.is_some(){buttons.push(line("⏸ Отключить","admin_trialoff"));}
+                    let scope=if setting(&tx,"trial_usage_scope")?=="once_per_user"{"Один раз на аккаунт"}else{"По разу в каждой группе тарифов"};
+                    buttons.push(line(&format!("🔄 {scope}"),"admin_scope"));
+                }
                 if tab=="admin_tariffs"{buttons.push(line(&tr("admin_tariffs.tariffs_list_kb.1"),"admin_addtariff"));}
             },
             "admin_tariff"=>{

@@ -462,14 +462,29 @@ def run(executable, fixture):
             assert "недоступно" in screen(1181,1,"admin_text:balance_topup_amount")[0].lower()
             print("Fixed texts, formatting, attachments and Help link controls passed")
 
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                db.execute("INSERT INTO tariffs(name,duration_days,group_id,price_minor,max_ips) VALUES('QA',3,1,100,2)")
+            text, buttons = screen(800,1,"admin_trials")
+            assert "🔴 Отключена" in text and "admin_trialoff" not in buttons
+            assert "admin_settrial:2" in buttons
+            text, buttons = screen(801,1,"admin_settrial:2")
+            assert "🟢 Включена" in text and "QA" in text
+            assert buttons["admin_settrial:2"]["text"].startswith("✅")
+            assert "каждой группе" in screen(802,1,"admin_scope")[1]["admin_scope"]["text"]
+            assert "на аккаунт" in screen(803,1,"admin_scope")[1]["admin_scope"]["text"]
+            text, buttons = screen(804,1,"admin_trialoff")
+            assert "🔴 Отключена" in text and not buttons["admin_settrial:2"]["text"].startswith("✅")
+            assert "activate:1" not in screen(805,2,"cmd_trial")[1]
+            screen(806,1,"admin_settrial:2")
+            assert "🟢 Включена" in screen(807,1,"admin_trials")[0]
+            assert "activate:1" in screen(808,2,"cmd_trial")[1]
+            print("Trial selection, scope, disable, re-enable and activation button passed")
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
                     auth = Path(os.environ["QA_XUI_TOKEN_FILE"]).read_text().split(":", 1)[1].strip()
                     db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version,selected_inbound_ids)
                        VALUES('Local','127.0.0.1',19245,'/qa/','','','http',?,'3.12.0','[]')""",(auth,))
                     db.execute("INSERT INTO server_groups VALUES(1,1)")
-                    db.execute("INSERT INTO tariffs(name,duration_days,group_id,price_minor,max_ips) VALUES('QA',3,1,100,2)")
-                    db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")
                 assert "admin_field:capacity:1" in screen(225,1,"admin_server:1")[1]
                 assert "admin_field:devices:2" in screen(226,1,"admin_tariff:2")[1]
                 for i, action, content in [(227,"capacity:1","11"),(229,"devices:2","3")]:
