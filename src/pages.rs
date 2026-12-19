@@ -513,7 +513,13 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();
     for x in buttons {
         let id = s(&x["id"]);
-        if x["is_hidden"] == true
+        // Older layouts hide the built-in trial even after an admin enables it.
+        // Let the same eligibility check as /trial control its visibility.
+        let main_trial = view == "main"
+            && id == "btn_trial"
+            && x["action_type"] == "internal"
+            && x["action_value"] == "cmd_trial";
+        if (x["is_hidden"] == true && !main_trial)
             || (count > 0
                 && (matches!(id, "btn_buy_key" | "btn_profile_buy" | "btn_trial")
                     || matches!(s(&x["action_value"]), "cmd_buy" | "cmd_trial")))

@@ -474,10 +474,23 @@ def run(executable, fixture):
             assert "на аккаунт" in screen(803,1,"admin_scope")[1]["admin_scope"]["text"]
             text, buttons = screen(804,1,"admin_trialoff")
             assert "🔴 Отключена" in text and not buttons["admin_settrial:2"]["text"].startswith("✅")
-            assert "activate:1" not in screen(805,2,"cmd_trial")[1]
-            screen(806,1,"admin_settrial:2")
-            assert "🟢 Включена" in screen(807,1,"admin_trials")[0]
-            assert "activate:1" in screen(808,2,"cmd_trial")[1]
+            assert "cmd_trial" not in screen(1800,2,"/start")[1]
+            assert "activate:1" not in screen(1801,2,"cmd_trial")[1]
+            screen(1802,1,"admin_settrial:2")
+            assert "🟢 Включена" in screen(1803,1,"admin_trials")[0]
+            home = screen(1804,2,"/start")[1]
+            assert "cmd_trial" in home, home
+            assert home["cmd_trial"]["style"] == "success"
+            assert "activate:1" in screen(1805,2,home["cmd_trial"]["callback_data"])[1]
+            assert "cmd_trial" in screen(1806,2,"cmd_back_main")[1]
+            screen(1807,1,"admin_trialoff")
+            assert "cmd_trial" not in screen(1808,2,"cmd_back_main")[1]
+            screen(1809,1,"admin_settrial:2")
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                used = db.execute("INSERT INTO trial_activations(user_id,offer_id,tariff_id,group_id) SELECT id,1,2,1 FROM users WHERE telegram_id=2").lastrowid
+            assert "cmd_trial" not in screen(1810,2,"/start")[1]
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                db.execute("DELETE FROM trial_activations WHERE id=?", (used,))
             print("Trial selection, scope, disable, re-enable and activation button passed")
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
