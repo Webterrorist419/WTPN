@@ -54,6 +54,7 @@ pub async fn server(app: &App, id: i64) -> Result<Value> {
     .await
 }
 pub struct Panel {
+    namespace: String,
     client: reqwest::Client,
     base: String,
     pub server: Value,
@@ -75,6 +76,7 @@ impl Panel {
         imports::validate(&base)?;
         let auth = s(&server["api_token"]).to_string();
         let mut panel = Self {
+            namespace: app.namespace.clone(),
             client: app.http.clone(),
             base,
             server,
@@ -203,7 +205,18 @@ impl Panel {
             .await?;
         Ok(items.as_array().ok_or(Fault(ERR))?.clone())
     }
+    fn owned(&self, email: &str) -> Result<()> {
+        require(
+            if self.namespace.is_empty() {
+                !email.starts_with("free_wtpn_")
+            } else {
+                email.starts_with(&self.namespace)
+            },
+            "panel_identity_changed",
+        )
+    }
     pub async fn record(&self, email: &str) -> Result<Value> {
+        self.owned(email)?;
         require(!email.is_empty(), ERR)?;
         self.call(
             "GET",
@@ -252,6 +265,7 @@ impl Panel {
         tg: i64,
         hwid: bool,
     ) -> Result<Value> {
+        self.owned(email)?;
         let targets = targets(&self.server, &self.inbounds().await?)?;
         require(
             !targets.is_empty()
@@ -275,7 +289,10 @@ impl Panel {
             .as_i64()
             .unwrap_or(n(&k["max_ips"]))
             .max(0);
-        let mut payload = json!({"email":email,"password":uuid::Uuid::new_v4().simple().to_string(),"auth":uuid::Uuid::new_v4().simple().to_string(),"totalGB":k["traffic_limit_override"].as_i64().unwrap_or(n(&k["traffic_limit"])),"expiryTime":expiry,"enable":true,"limitIp":if hwid{0}else{devices},"tgId":tg,"subId":sub,"reset":0});
+        let mut payload = json!({"email":email,"password":uuid::Uuid::new_v4().simple().to_string(),"auth":uuid::Uuid::new_v4().simple().to_string(),"totalGB":k["traffic_limit_override"].as_i64().unwrap_or(n(&k["traffic_limit"])),"expiryTime":expiry,"enable":true,"limitIp":if hwid{0}else{devices},"subId":sub,"reset":0});
+        if tg > 0 {
+            payload["tgId"] = json!(tg);
+        }
         if api::version(s(&self.server["panel_version"])) >= [3, 7, 0] {
             payload["limitHwid"] = json!(if hwid { devices } else { 0 });
         }
@@ -432,6 +449,7 @@ impl Panel {
         format.url(&options, &self.server, sub)
     }
     pub async fn devices(&self, email: &str, device: Option<i64>) -> Result<Value> {
+        self.owned(email)?;
         require(
             !email.is_empty() && api::version(s(&self.server["panel_version"])) >= [3, 7, 0],
             "action_unavailable",

@@ -75,6 +75,9 @@ pub fn page(text: &str, kb: Vec<Vec<Value>>) -> Value {
 }
 pub async fn deliver(app: &App, chat: i64, mid: i64, mut v: Value) -> Result<()> {
     v["chat_id"] = json!(chat);
+    if app.cfg.free() {
+        edition::filter(&mut v);
+    }
     if let Some(raw) = v["qr"].as_str() {
         let photo = qr(raw)?;
         let form = reqwest::multipart::Form::new()
@@ -202,6 +205,10 @@ pub fn translate(app: &App, key: &str) -> String {
 }
 pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     let checkout = &update["pre_checkout_query"];
+    if app.cfg.free() && (!checkout.is_null() || !update["message"]["successful_payment"].is_null())
+    {
+        return Ok(());
+    }
     if !checkout.is_null() {
         let copy = checkout.clone();
         let ok = db::run(&app.db, move |c| invoice::check(c, chat, &copy, false))
@@ -344,7 +351,20 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         let view = links::telegram(app, actor, &command).await?;
         return deliver(app, chat, mid, view).await;
     }
-    let referral = args.strip_prefix("ref_").unwrap_or_default().to_string();
+    if app.cfg.free() {
+        if !edition::allowed(&command) {
+            command = "cmd_back_main".into();
+        }
+        if !app.admins().contains(&chat)
+            && db::run(&app.db, |c| Ok(setting(c, "maintenance")? == "1")).await?
+        {
+            return deliver(app, chat, mid, page("🛠 Технические работы", vec![])).await;
+        }
+    }
+    let referral = if app.cfg.free() { "" } else { args }
+        .strip_prefix("ref_")
+        .unwrap_or_default()
+        .to_string();
     let user = db::run(&app.db, move |c| {
         let uid = db::user(c, &actor, &referral)?;
         one(
@@ -370,7 +390,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         keyboard["message"]["chat_id"] = json!(chat);
         let _ = call(app, "sendMessage", keyboard["message"].take()).await;
     }
-    if start {
+    if start && !app.cfg.free() {
         if let Some(raw) = args.strip_prefix("pr_") {
             let code = raw.to_owned();
             let result=db::run(&app.db,move|c|{
@@ -417,7 +437,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         return deliver(app, chat, mid, view).await;
     }
     let mut view = if command.starts_with("admin_") {
-        require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+        require(app.admins().contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?
     } else if command.starts_with("extra:")
         || command.starts_with("charge:")
@@ -445,6 +465,21 @@ async fn user_action(
     message: &Value,
     idem: String,
 ) -> Result<Value> {
+    if cmd == "free" && app.cfg.free() {
+        return match edition::get(app, uid).await {
+            Ok(k) => key_card(app, uid, n(&k["id"])).await,
+            Err(e) => Ok(page(
+                match e.downcast_ref::<Fault>().map(|x| x.0) {
+                    Some("issue_disabled") => "Выдача приостановлена.",
+                    Some("subscription_owned") => {
+                        "Подписка уже выдана. Войдите в исходный аккаунт."
+                    }
+                    _ => "Сервер временно недоступен. Повторите попытку позже.",
+                },
+                vec![vec![home(app)]],
+            )),
+        };
+    }
     let redirect;
     let cmd = if matches!(cmd, "cmd_my_keys" | "cmd_buy" | "page:my_keys") {
         let (keys, order) = db::run(&app.db, move |c| {

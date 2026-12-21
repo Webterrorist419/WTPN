@@ -31,6 +31,9 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
     if path == "/health" && !post {
         return Ok(Json(json!({"ready":true})).into_response());
     }
+    if app.cfg.free() && (path.starts_with("/webhooks/") || path == "/api/v1/openapi.json") {
+        bail!(Fault("route_not_found"))
+    }
     if post && path.starts_with("/webhooks/modules/") {
         return module_jobs::accept(app, path, h, data).await;
     }
@@ -71,6 +74,10 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
     let route = path
         .strip_prefix("/api/v1/")
         .ok_or(Fault("route_not_found"))?;
+    require(
+        !app.cfg.free() || edition::api_route(route),
+        "route_not_found",
+    )?;
     let b = if post {
         require(header(h, "origin") == app.origin, "origin_invalid")?;
         require(
@@ -84,11 +91,17 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         Value::Null
     };
     let u = auth::current(app, h, post).await?;
+    if route.starts_with("auth/otp/")
+        || route.starts_with("account/contact")
+        || route == "auth/unsubscribe"
+    {
+        return mail::endpoint(app, route, h, u, b, post).await;
+    }
     if post && route == "client-import/resolve" {
         return Ok(Json(imports::resolve(app, &b)?).into_response());
     }
     if post && route.starts_with("account/telegram/link") {
-        return links::web(app, route, u, b).await;
+        return links::web(app, route, u, b, auth::device(h)).await;
     }
     if post && (route.starts_with("auth/") || route.starts_with("account/")) {
         return auth::handle(app, route, h, u, b).await;
@@ -99,6 +112,17 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
             !post && matches!(route, "bootstrap" | "auth/settings" | "ui/settings"),
             "authentication_required",
         )?;
+    }
+    if app.cfg.free()
+        && id > 0
+        && !app.admins().contains(&n(&u["telegram_id"]))
+        && db::run(&app.db, |c| Ok(setting(c, "maintenance")? == "1")).await?
+    {
+        bail!(Fault("service_unavailable"))
+    }
+    if post && route == "subscriptions/free" {
+        auth::throttle(app, "free", h, &id.to_string()).await?;
+        return Ok(Json(edition::get(app, id).await?).into_response());
     }
     let parts = route.split('/').collect::<Vec<_>>();
     let key = |input: &str| -> Result<i64> {
@@ -222,9 +246,13 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         }
         let v=match p.as_slice(){
             ["bootstrap"]=>{
+                if state.cfg.free(){
+                  let d=edition::donation(c)?;
+                  return Ok(json!({"api_version":1,"edition":"free","donation":d,"auth":auth::settings(c,&state.cfg)?,"modules":[],"features":{"subscriptions":true,"trial":false,"promotions":false,"referrals":false,"balance":false,"subscription_import":false,"support_chat":false,"payments":false,"traffic_purchase":false,"device_purchase":false,"paid_renewal":false,"free_subscription":setting(c,"free_enabled")?=="1","donations":d["enabled"]}}))
+                }
                 let trial=offers(c,id)?.iter().any(|o|o["eligible"]==true);
                 let promo=!one(c,"SELECT id FROM promo_codes WHERE is_active=1 AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND (activation_limit IS NULL OR usage_count<activation_limit) LIMIT 1",[])?.is_null();
-                json!({"api_version":1,"auth":auth::settings(c,&state.cfg)?,"modules":modules::available(c,&state)?,"features":{"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
+                json!({"api_version":1,"edition":"commercial","auth":auth::settings(c,&state.cfg)?,"modules":modules::available(c,&state)?,"features":{"payments":true,"free_subscription":false,"donations":false,"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
             },
             ["ui","settings"]=>ui_settings(c,&state)?,
             ["auth","settings"]=>auth::settings(c,&state.cfg)?,
@@ -488,14 +516,18 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     } else {
         !expired
     };
+    let free = edition::free(c)?;
     for (name, ok) in [
         ("rename.start", true),
-        ("renew.start", !delayed),
-        ("delete", !active),
+        ("renew.start", !free && !delayed),
+        ("delete", !free && !active),
         ("configure.start", !configured && active && !exhausted),
         (
             "replace.start",
-            configured && matches!(state, "active" | "awaiting_first_use") && !exhausted,
+            configured
+                && (!free || edition::can_replace(c, kid)?)
+                && matches!(state, "active" | "awaiting_first_use")
+                && !exhausted,
         ),
     ] {
         let reason = if !ok {
@@ -512,7 +544,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         && setting(c, "device_limit_mode")? == "hwid"
         && version(s(&k["panel_version"])) >= [3, 7, 0];
     Ok(
-        json!({"id":kid,"name":k["custom_name"],"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
+        json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
     )
 }
 pub fn version(raw: &str) -> [u32; 3] {

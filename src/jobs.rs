@@ -11,6 +11,7 @@ fn cleanup(c: &mut Connection) -> Result<()> {
     tx.execute_batch("DELETE FROM account_link_requests WHERE expires_at<unixepoch()-86400;
         DELETE FROM account_email_tokens WHERE expires_at<unixepoch()-86400;
         DELETE FROM auth_challenges WHERE expires_at<unixepoch()-86400;
+        DELETE FROM login_devices WHERE expires<=unixepoch();
         DELETE FROM auth_rate_limits WHERE window_start<unixepoch()-86400;
         DELETE FROM account_sessions WHERE (expires_at<unixepoch()-86400 OR revoked_at<unixepoch()-86400)
         AND NOT EXISTS (SELECT 1 FROM account_link_requests WHERE session_hash=account_sessions.token_hash)
@@ -112,6 +113,15 @@ fn notification(c: &Connection, uid: i64, kid: i64) -> Result<Option<(Value, i64
         EXISTS(SELECT 1 FROM notification_log WHERE vpn_key_id=k.id AND sent_at=date('now')) AS sent
         FROM vpn_keys k JOIN users u ON u.id=k.user_id WHERE k.id=? AND k.user_id=? AND u.is_bot_blocked=0 AND u.is_banned=0 AND u.deletion_pending=0 AND u.telegram_id IS NOT NULL",[kid,uid])?;
     if v.is_null() {
+        return Ok(None);
+    }
+    if !one(
+        c,
+        "SELECT 1 FROM contact WHERE user_id=? AND (telegram=0 OR subscription=0)",
+        [uid],
+    )?
+    .is_null()
+    {
         return Ok(None);
     }
     let days = setting(c, "notification_days")?.parse::<i64>().unwrap_or(3);
@@ -228,6 +238,9 @@ pub fn start(app: App) {
         ("cleanup", 3600),
         ("retire", 3600),
     ] {
+        if app.cfg.free() && matches!(job, "orders" | "rewards" | "notices" | "retire") {
+            continue;
+        }
         let state = app.clone();
         tokio::spawn(async move {
             loop {

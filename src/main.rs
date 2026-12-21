@@ -13,6 +13,7 @@ mod controls;
 mod coupons;
 mod customize;
 mod db;
+mod edition;
 mod finance;
 mod gateway;
 mod identity;
@@ -23,6 +24,7 @@ mod jobs;
 mod keys;
 mod lifecycle;
 mod links;
+mod mail;
 mod module_jobs;
 mod modules;
 mod notices;
@@ -141,6 +143,8 @@ fn fault(e: anyhow::Error) -> Response {
         .into_response()
 }
 pub struct Runtime {
+    namespace: String,
+    extra: std::sync::RwLock<Vec<i64>>,
     seed: Value,
     admin: Value,
     dialogs: telegram::Dialogs,
@@ -208,6 +212,19 @@ async fn main() -> Result<()> {
         );
     }
     let mut conn = db::open(&cfg.database, &cfg.language)?;
+    if args == ["--backup-db"] {
+        let file = cfg
+            .database
+            .with_extension(format!("{}.backup", uuid::Uuid::new_v4()));
+        conn.backup("main", &file, None)?;
+        db::check(&Connection::open(&file)?)?;
+        println!("{}", std::fs::canonicalize(file)?.display());
+        return Ok(());
+    }
+    if args == ["--smtp"] {
+        return mail::setup(&mut conn, &cfg).await;
+    }
+    let namespace = edition::init(&mut conn, &cfg)?;
     let lang = setting(&conn, "installation_language")?;
     // A restored database may belong to another installation.
     let origin = cfg
@@ -249,14 +266,22 @@ async fn main() -> Result<()> {
         instance::sync_origin(&tx, &cfg)?;
         tx.commit()?;
     }
-    let modules = modules::load()?;
-    provider::register(&conn, &modules)?;
+    let modules = if cfg.free() {
+        Default::default()
+    } else {
+        modules::load()?
+    };
+    if !cfg.free() {
+        provider::register(&conn, &modules)?;
+    }
     if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
-        println!("schema=141 language={lang} port={port}");
+        println!("schema=142 language={lang} port={port}");
         return Ok(());
     }
     let app = Arc::new(Runtime {
+        namespace,
+        extra: std::sync::RwLock::new(edition::team(&conn)?),
         seed: db::seed(&lang, false)?,
         admin: db::seed("ru", true)?,
         dialogs: Default::default(),
@@ -286,11 +311,14 @@ async fn main() -> Result<()> {
                 .layer(axum::extract::DefaultBodyLimit::max(uploads::MAX + 65536)),
         )
         .with_state(app.clone());
+    tokio::spawn(mail::worker(app.clone()));
     if !offline {
         telegram::identify(&app)
             .await
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
-        provider::start(app.clone()).await?;
+        if !app.cfg.free() {
+            provider::start(app.clone()).await?;
+        }
         tokio::spawn(telegram::listen(app.clone()));
         jobs::start(app.clone());
         if enabled {

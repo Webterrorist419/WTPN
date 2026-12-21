@@ -12,6 +12,9 @@ pub fn prefix(user: &Value) -> String {
 }
 
 pub fn queue(c: &Connection, uid: i64) -> Result<()> {
+    if edition::free(c)? {
+        return Ok(());
+    }
     let user = one(
         c,
         "SELECT id,username,telegram_id FROM users WHERE id=? AND telegram_id IS NOT NULL",

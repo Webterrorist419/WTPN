@@ -41,6 +41,10 @@ jobs:
         run: python3 checks/rust_telegram.py "target/$TARGET/release/wtpn"
       - name: Verify native modules, webhook queue and Mini App invoices
         run: python3 -B checks/rust_modules.py "target/$TARGET/release/wtpn"
+      - name: Exercise free, commercial, migration and mail
+        run: |
+          python3 -B checks/rust_editions.py "target/$TARGET/release/wtpn"
+          python3 -B checks/rust_instances.py "target/$TARGET/release/wtpn"
       - name: Package static executable and installer
         run: bash deploy/package-rust.sh "target/$TARGET/release/wtpn"
       - uses: actions/upload-artifact@v4

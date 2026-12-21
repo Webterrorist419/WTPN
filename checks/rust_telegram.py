@@ -463,10 +463,10 @@ def run(executable, fixture):
                 ["admin_bot_settings", "admin_modules"], ["cmd_back_main"]]
             assert "admin_panel" in screen(746, 1, "admin_modules")[1]
             _, marketing = screen(747, 1, "admin_marketing")
-            assert list(marketing) == ["admin_broadcast", "admin_refs", "admin_codes:promo",
+            assert list(marketing) == ["admin_email:campaigns", "admin_broadcast", "admin_refs", "admin_codes:promo",
                                        "admin_codes:coupon", "admin_panel", "cmd_back_main"]
             _, settings = screen(4, 1, "admin_bot_settings")
-            assert len(settings) <= 10
+            assert "admin_email" in settings and len(settings) <= 11
             assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
             assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
             assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]

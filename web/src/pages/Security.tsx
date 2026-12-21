@@ -134,7 +134,7 @@ function AuthForm({ profile }: { profile?: Profile }) {
       </Form>
       <Failure error={action.error} />
       {route === 'login' && <div className="button-row auth-actions">
-        <Button tone="secondary" onClick={() => navigate('register')}>{t.register}</Button>
+        {bootstrap.edition !== 'free' && <Button tone="secondary" onClick={() => navigate('register')}>{t.register}</Button>}
         <Button tone="quiet" onClick={() => navigate('reset')}>{t.reset}</Button>
         <Button tone="quiet" onClick={() => navigate('claim-login')}>{text('app.legacyClaim')}</Button>
         {bootstrap.auth.telegram_login_available && <Button tone="secondary" disabled={action.busy}

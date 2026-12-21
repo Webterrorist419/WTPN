@@ -209,7 +209,26 @@ pub async fn handle(
     message: &Value,
     previous: Value,
 ) -> Result<Value> {
-    require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+    require(app.admins().contains(&chat), "access_denied")?;
+    require(
+        !app.cfg.free() || edition::allowed(command),
+        "access_denied",
+    )?;
+    let area = command.split(':').next().unwrap_or_default();
+    if area == "admin_email" {
+        return mail::admin(app, chat, command, message, &previous).await;
+    }
+    if app.cfg.free() && area == "admin_panel" {
+        return db::run(&app.db, |c| edition::dashboard(c)).await;
+    }
+    if app.cfg.free() && matches!(area, "admin_free" | "admin_donate" | "admin_team") {
+        let out = edition::admin(app, chat, command, message, &previous).await?;
+        if area == "admin_team" {
+            let ids = db::run(&app.db, |c| edition::team(c)).await?;
+            *app.extra.write().map_err(|_| Fault("internal_error"))? = ids;
+        }
+        return Ok(out);
+    }
     if matches!(
         command.split(':').next(),
         Some(
@@ -641,6 +660,7 @@ async fn dispatch(
                 let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned,is_bot_blocked,referral_coefficient FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
                 require(!u.is_null(),"not_found")?;
                 title=format!("#{} · {} @{}\n💳 {}",u["id"],u["telegram_id"],html(s(&u["username"])),amount(n(&u["personal_balance"])));
+                if app.cfg.free(){title=format!("#{} · {} @{}",u["id"],u["telegram_id"],html(s(&u["username"])));}
                 if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
                 if u["is_bot_blocked"]==1{title.push_str("\n⛔ Пользователь заблокировал бота");}
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=? ORDER BY id DESC",[selected])?{
@@ -648,17 +668,21 @@ async fn dispatch(
                 }
                 let route=if from_list {format!("admin_user:{selected}:{}:{}",numeric(2),numeric(3))}else{format!("admin_user:{selected}")};
                 paginate(&mut buttons,&route,if from_list {numeric(4)} else if args[0]=="admin_user"{numeric(2)}else{0});
+                if app.cfg.free()&&setting(&tx,&format!("free_revoked_{selected}"))?=="1"{
+                    buttons.push(line("Разрешить повторную выдачу",&format!("admin_k:restore:{selected}:0")));
+                }
                 if keys::available(&tx,selected)? { buttons.push(vec![btn("➕ По тарифу",&format!("admin_pick:{selected}")),btn("➕ Свой ключ",&format!("admin_k:issue:{selected}:0"))]); }
                 let mut account=line("💰 Баланс",&format!("admin_credit:{selected}"));
                 if n(&u["telegram_id"])>0{account.push(btn("💬 Переписка",&format!("admin_ticket:list:{selected}:0")));}
                 buttons.push(account);
                 buttons.push(line(&format!("Реферальный коэффициент ×{}",u["referral_coefficient"]),&format!("admin_k:coefficient:{selected}:0")));
-                if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {
+                if !app.admins().contains(&n(&u["telegram_id"])) {
                     buttons.push(line("🗑 Удалить аккаунт",&format!("admin_remove:{selected}")));
                 }
                 buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}:{}",if u["is_banned"]==1{0}else{1})));
             },
             "admin_marketing"=>{
+                buttons.push(line("📧 Почтовые и совместные рассылки","admin_email:campaigns"));
                 title=tr("admin_misc.admin_main_menu_kb.4");
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_refs"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
@@ -674,6 +698,8 @@ async fn dispatch(
                 buttons.push(choices);
             },
             "admin_bot_settings"=>{
+                buttons.push(line("📧 Почтовый сервер","admin_email"));
+                if app.cfg.free(){buttons.push(line("❤️ Поддержка проекта","admin_donate"));}
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.2"),"admin_web"));
                 buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));

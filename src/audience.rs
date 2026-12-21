@@ -11,7 +11,7 @@ fn predicate(mask: u16, mail: bool) -> Result<String> {
     require(mask < if mail { 32 } else { 512 }, "invalid_request")?;
     let mut sql = "u.merged_into_user_id IS NULL".to_string();
     if mail {
-        sql.push_str(" AND u.is_banned=0 AND u.deletion_pending=0 AND u.is_bot_blocked=0 AND u.telegram_id IS NOT NULL");
+        sql.push_str(" AND u.is_banned=0 AND u.deletion_pending=0 AND u.is_bot_blocked=0 AND u.telegram_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM contact e WHERE e.user_id=u.id AND e.telegram=0)");
     }
     for (i,test) in [
         ACTIVE.to_owned(),
@@ -40,6 +40,9 @@ fn labels(app: &App, mail: bool, mask: u16) -> Vec<Vec<Value>> {
     };
     let mut options = vec![];
     for i in 0..if mail { 5 } else { 9 } {
+        if app.cfg.free() && matches!(i, 2 | 4) {
+            continue;
+        }
         let label = match (mail, i) {
             (true, 1) => translate(app, "broadcast_audience.module.1"),
             (true, 4) => translate(app, "broadcast_audience.module.2"),

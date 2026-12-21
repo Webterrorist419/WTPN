@@ -1,6 +1,6 @@
 [package]
 name = "wtpn"
-version = "0.1.6"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -21,6 +21,7 @@ jsonwebtoken = { version = "10", default-features = false, features = ["rust_cry
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 mime_guess = "2"
 rand = "0.8"
+ring = "0.17"
 regex = "1"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false }

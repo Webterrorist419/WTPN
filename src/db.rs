@@ -217,21 +217,22 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         let ver = c.query_row("SELECT version FROM schema_version", [], |r| {
             r.get::<_, i64>(0)
         })?;
-        ensure!((134..=141).contains(&ver), "unsupported schema {ver}");
-        if ver < 141 && path != Path::new(":memory:") {
+        ensure!((134..=142).contains(&ver), "unsupported schema {ver}");
+        if ver < 142 && path != Path::new(":memory:") {
             let dst = path.with_extension(format!("v{ver}.{}.bak", uuid::Uuid::new_v4()));
-            c.backup("main", dst, None)?;
+            c.backup("main", &dst, None)?;
+            check(&Connection::open(&dst)?)?;
         }
         ver
     };
-    if version < 141 {
+    if version < 142 {
         c.execute_batch("PRAGMA foreign_keys=OFF")?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if new {
             tx.execute_batch(include_str!("sql/134.sql"))?;
             set(&tx, "installation_language", lang)?;
         }
-        for v in version + 1..=141 {
+        for v in version + 1..=142 {
             if v == 138 {
                 localize(&tx, new, true)?;
                 set(&tx, "rust_subscription_labels", "1")?;
@@ -243,6 +244,7 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
                     139 => include_str!("sql/139.sql"),
                     140 => include_str!("sql/140.sql"),
                     141 => include_str!("sql/141.sql"),
+                    142 => include_str!("sql/142.sql"),
                     _ => unreachable!(),
                 })?;
             }
@@ -360,7 +362,7 @@ mod tests {
             assert_eq!(setting(&c, "installation_language")?, l);
             assert_eq!(
                 n(&one(&c, "SELECT version FROM schema_version", [])?["version"]),
-                141
+                142
             );
             assert_eq!(
                 n(&one(&c, "SELECT count(*) AS total FROM pages", [])?["total"]),

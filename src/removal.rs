@@ -187,13 +187,13 @@ async fn remove(
     confirmed: Option<String>,
 ) -> Result<()> {
     let _account = keys::lock(uid).lock().await;
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     let expected = db::run(&app.db, move |c| snapshot(c, uid, &admins, policy)).await?;
     if let Some(proof) = confirmed {
         require(proof == fingerprint(&expected), PENDING)?;
     }
     let remotes = check_remotes(app, &expected, policy).await?;
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     let initial = expected.clone();
     db::run(&app.db, move |c| {
         let tx = c.transaction()?;
@@ -212,7 +212,7 @@ async fn remove(
         panel.remove(name, s(&k["sub_id"])).await?;
         require(panel.record(name).await?.is_null(), "panel_unavailable")?;
     }
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         require(snapshot(&tx, uid, &admins, policy)? == expected, PENDING)?;
@@ -233,7 +233,7 @@ pub async fn dialog(
     previous: &Value,
 ) -> Result<Value> {
     use telegram::{btn, page};
-    require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+    require(app.admins().contains(&chat), "access_denied")?;
     let back = format!("admin_user:{uid}");
     if let Some(proof) = confirm {
         require(
@@ -253,7 +253,7 @@ pub async fn dialog(
             )
         });
     }
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     let snap = match db::run(&app.db, move |c| snapshot(c, uid, &admins, None)).await {
         Ok(v) => v,
         Err(_) => {
@@ -476,7 +476,7 @@ pub async fn overview(app: &App, action: &str) -> Result<Value> {
             let mut unknown = 0;
             for v in batch {
                 let id = n(&v["id"]);
-                let admins = app.cfg.admin_ids.clone();
+                let admins = app.admins();
                 let snap = db::run(&app.db, move |c| snapshot(c, id, &admins, Some(p))).await;
                 let check = match snap {
                     Ok(snap) => check_remotes(app, &snap, Some(p)).await,

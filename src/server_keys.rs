@@ -20,6 +20,9 @@ pub fn detach(tx: &rusqlite::Transaction<'_>, sid: i64, count: usize) -> Result<
 }
 
 pub async fn load(app: &App, sid: i64) -> String {
+    if app.cfg.free() {
+        return String::new();
+    }
     let result = async {
         let server = panel::server(app, sid).await?;
         let panel = Panel::connect(app, server.clone()).await?;
@@ -143,6 +146,9 @@ fn import(c: &Connection, sid: i64, clients: &BTreeMap<String, Value>) -> Result
     let mut candidates = Vec::new();
     let mut attached = 0;
     for (email, row) in clients {
+        if email.starts_with("free_wtpn_") {
+            continue;
+        }
         let sub = s(&row["subId"]);
         *emails.entry(email.to_lowercase()).or_insert(0) += 1;
         *subs.entry(sub).or_insert(0) += 1;

@@ -168,6 +168,9 @@ pub async fn apply(app: &App, uid: i64, kid: i64) -> Result<()> {
         }
         return db::run(&app.db, move |c| {
             let tx = c.transaction()?;
+            if edition::free(&tx)? {
+                set(&tx, &format!("free_revoked_{uid}"), "1")?;
+            }
             lifecycle::forget(&tx, uid, kid)?;
             tx.commit()?;
             Ok(())
@@ -220,6 +223,9 @@ fn card(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     let button = |name: &str, act: &str| btn(name, &format!("admin_k:{act}:{uid}:{kid}"));
     if v["state"] == "active" {
         lines.push(vec![button("📋 Показать подписку", "show")]);
+    }
+    if edition::free(c)? && v["devices_available"] == true {
+        lines.push(vec![button("📱 Устройства", "devices")]);
     }
     if k["first_use_duration_ms"].is_null() {
         lines.push(vec![
@@ -284,6 +290,74 @@ pub async fn handle(
     let back = vec![btn("⬅️ Назад", if kid > 0 { &card_path } else { &account })];
     let cmd = |kind: &str| format!("admin_k:{kind}:{uid}:{kid}:{tid}:{sid}");
     let mut kb = vec![];
+    if app.cfg.free() && op == "restore" {
+        db::run(&app.db, move |c| {
+            set(c, &format!("free_revoked_{uid}"), "0")
+        })
+        .await?;
+        return Ok(page("Разрешена повторная выдача", vec![back]));
+    }
+    if app.cfg.free() && matches!(op, "devices" | "unlink" | "detach") {
+        let devices = keys::read(app, uid, kid, "devices").await?;
+        for device in devices["devices"].as_array().ok_or(Fault(BAD))? {
+            let id = s(&device["id"]).parse::<i64>()?;
+            let label = format!(
+                "{} {} · №{id}",
+                s(&device["device_model"]),
+                s(&device["device_os"])
+            );
+            if op != "devices" && tid == id {
+                if op == "unlink" {
+                    let nonce = token(8);
+                    remember(
+                        app,
+                        chat,
+                        json!({"device":id,"kid":kid,"uid":uid,"nonce":nonce}),
+                    )
+                    .await;
+                    return Ok(page(
+                        &format!("Отвязать {}?", html(&label)),
+                        vec![
+                            vec![btn(
+                                "Отвязать",
+                                &format!("admin_k:detach:{uid}:{kid}:{id}:{nonce}"),
+                            )],
+                            back,
+                        ],
+                    ));
+                }
+                require(
+                    prev["uid"] == uid
+                        && prev["kid"] == kid
+                        && prev["device"] == id
+                        && args.get(5) == prev["nonce"].as_str().as_ref()
+                        && !s(&prev["nonce"]).is_empty(),
+                    "access_denied",
+                )?;
+                keys::mutate(
+                    app,
+                    uid,
+                    kid,
+                    "device",
+                    json!({"device":id}),
+                    format!("admin-device-{}", s(&prev["nonce"])),
+                )
+                .await?;
+                return Ok(page("Устройство отвязано", vec![back]));
+            }
+            kb.push(vec![btn(
+                &label,
+                &format!("admin_k:unlink:{uid}:{kid}:{id}"),
+            )]);
+        }
+        let title = if kb.is_empty() {
+            "Нет устройств"
+        } else {
+            "Выберите устройство для отвязки"
+        };
+        kb.push(back);
+        return Ok(page(title, kb));
+    }
     if op == "confirm" {
         require(
             prev["nonce"] == *args.get(4).ok_or(Fault(BAD))?
@@ -455,6 +529,9 @@ pub async fn handle(
             )
         }
         "reset" => format!("Обнулить расход подписки #{kid} без изменения срока и лимита?"),
+        "remove" if app.cfg.free() => format!(
+            "Отозвать подписку #{kid} и запретить повторную выдачу до разрешения администратора?"
+        ),
         "remove" => format!("Удалить подписку #{kid} из базы и панели?"),
         _ => bail!(Fault(BAD)),
     };

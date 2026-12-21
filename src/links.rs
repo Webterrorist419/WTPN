@@ -104,16 +104,59 @@ fn merge(c: &Connection, src: i64, dst: i64) -> Result<()> {
         [src, dst],
     )?["version"])
         + 1;
-    require(
-        !one(
-            c,
-            "SELECT 1 FROM account_credentials WHERE user_id=?",
+    let source_creds = !one(
+        c,
+        "SELECT 1 FROM account_credentials WHERE user_id=?",
+        [src],
+    )?
+    .is_null();
+    let source_mail = !one(
+        c,
+        "SELECT 1 FROM contact WHERE user_id=? AND email IS NOT NULL",
+        [src],
+    )?
+    .is_null();
+    require(source_creds || source_mail, "link_conflict")?;
+    if source_mail {
+        require(
+            one(
+                c,
+                "SELECT 1 FROM contact WHERE user_id=? AND email IS NOT NULL",
+                [dst],
+            )?
+            .is_null(),
+            "link_conflict",
+        )?;
+        c.execute("DELETE FROM contact WHERE user_id=?", [dst])?;
+        c.execute("UPDATE contact SET user_id=? WHERE user_id=?", [dst, src])?;
+        c.execute(
+            "UPDATE mail_queue SET user_id=? WHERE user_id=? AND campaign IS NULL",
+            [dst, src],
+        )?;
+        c.execute(
+            "UPDATE mail_queue SET state='skipped' WHERE user_id=? AND state='pending'",
             [src],
-        )?
-        .is_null(),
-        "link_conflict",
-    )?;
-    c.execute("DELETE FROM account_credentials WHERE user_id=?", [dst])?;
+        )?;
+    }
+    if source_creds {
+        require(
+            one(
+                c,
+                "SELECT 1 FROM account_credentials WHERE user_id=?",
+                [dst],
+            )?
+            .is_null(),
+            "link_conflict",
+        )?;
+    }
+    if edition::free(c)? {
+        require(
+            setting(c, &format!("free_revoked_{src}"))? != "1"
+                && setting(c, &format!("free_revoked_{dst}"))? != "1",
+            "link_conflict",
+        )?;
+    }
+    c.execute("UPDATE free_claims SET owner=? WHERE owner=?", [dst, src])?;
     c.execute(
         "UPDATE account_credentials SET user_id=?,version=?,updated_at=unixepoch() WHERE user_id=?",
         [dst, ver, src],
@@ -169,10 +212,13 @@ fn merge(c: &Connection, src: i64, dst: i64) -> Result<()> {
         .filter(|x| *x != src && *x != dst);
     c.execute("UPDATE users SET personal_balance=?,used_trial=max(used_trial,?),last_key_number=max(last_key_number,?),referred_by=?,active_promo_code_id=coalesce(active_promo_code_id,?) WHERE id=?",params![after,n(&old["used_trial"]),n(&old["last_key_number"]),parent,old["active_promo_code_id"].as_i64(),dst])?;
     c.execute("UPDATE users SET merged_into_user_id=?,personal_balance=0,referral_code=NULL,referred_by=NULL,active_promo_code_id=NULL,username=NULL,first_name=NULL,last_name=NULL WHERE id=?",[dst,src])?;
+    if edition::free(c)? {
+        return Ok(());
+    }
     c.execute("INSERT INTO balance_operations(user_id,operation_type,delta_cents,delta_minor,currency,balance_before,balance_after,source,reason,reference_type,reference_id) VALUES(?,'credit',?,?,?,?,?,'account_merge',(SELECT coalesce(text_custom,text_default) FROM user_ui_texts WHERE text_key='account.merge.balance_reason'),'account_merge',?)",params![dst,amount,amount,setting(c,"base_currency")?,before,after,src.to_string()])?;
     Ok(())
 }
-pub async fn web(app: &App, route: &str, u: Value, b: Value) -> Result<Response> {
+pub async fn web(app: &App, route: &str, u: Value, b: Value, device: String) -> Result<Response> {
     let bot = bot_id(app)?;
     let route = route.to_owned();
     db::run(&app.db,move|c|{
@@ -205,13 +251,17 @@ pub async fn web(app: &App, route: &str, u: Value, b: Value) -> Result<Response>
         require(one(&tx,"SELECT 1 FROM account_operations WHERE user_id IN (?,?) AND result_json IS NULL LIMIT 1",[uid,owner])?.is_null(),"operation_pending")?;
         if uid!=owner{merge(&tx,uid,owner)?;}
         else{tx.execute("UPDATE users SET telegram_id=?,username=?,first_name=?,last_name=? WHERE id=? AND telegram_id IS NULL",params![tg,r["telegram_username"].as_str(),r["telegram_first_name"].as_str(),r["telegram_last_name"].as_str(),uid])?;}
+        edition::claim_identity(&tx,owner,"tg",&tg.to_string())?;
+        let contact=one(&tx,"SELECT email FROM contact WHERE user_id=?",[owner])?;
+        edition::claim_identity(&tx,owner,"email",s(&contact["email"]))?;
+        if uid!=owner{mail::event(&tx,owner,"telegram")?;}
         identity::queue(&tx,owner)?;
         tx.execute("UPDATE account_sessions SET revoked_at=unixepoch() WHERE user_id IN (?,?)",[uid,owner])?;
         tx.execute("DELETE FROM account_email_tokens WHERE user_id IN (?,?)",[uid,owner])?;
         tx.execute("DELETE FROM auth_challenges WHERE user_id IN (?,?)",[uid,owner])?;
         tx.execute("UPDATE account_link_requests SET state='completed',completed_at=unixepoch() WHERE token_hash=?",[hash])?;
         let version=n(&one(&tx,"SELECT version FROM account_credentials WHERE user_id=?",[owner])?["version"]);
-        let result=auth::issue(&tx,owner,version,"site","linked",None)?;
+        let result=auth::issue(&tx,owner,version,"site","linked",None,&device)?;
         tx.commit()?;Ok(result)
     }).await
 }

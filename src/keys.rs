@@ -253,6 +253,9 @@ pub async fn mutate(
         let k=api::owned(&tx,uid,kid)?;
         let summary=api::summary(&tx,uid,kid)?;
         let role=match act.as_str(){"delete"=>"key.delete".to_owned(),"device"=>"".to_owned(),_=>format!("key.{act}.start")};
+        if act=="configure" && edition::free(&tx)? && k["server_id"].is_i64() && !s(&k["sub_id"]).is_empty(){
+            return Ok((String::new(), Value::Null,json!({"key_id":kid,"state":"ready"})))
+        }
         require(if act=="device"{summary["devices_available"]==true}else{summary["actions"][role]["allowed"]==true},"action_unavailable")?;
         let op=token(24);
         let mut request=json!({"inputs":{"key_id":kid,"details":data}});
@@ -262,7 +265,7 @@ pub async fn mutate(
             require(n(&cap["max_users"])==0||n(&cap["max_users"])>n(&cap["occupied"]),"server_full")?;
             tx.execute("INSERT INTO server_capacity_reservations(server_id,user_id,token) VALUES(?,?,?)",params![sid,uid,op])?;
             let user=one(&tx,"SELECT telegram_id,username FROM users WHERE id=?",[uid])?;
-            let prefix=if user["telegram_id"].is_null(){format!("site_{uid}")}else{format!("user_{}",user["username"].as_str().map(str::to_string).unwrap_or_else(||n(&user["telegram_id"]).to_string()))};
+            let prefix=if edition::free(&tx)?{format!("free_wtpn_{}_{uid}",setting(&tx,"client_namespace")?)}else if user["telegram_id"].is_null(){format!("site_{uid}")}else{format!("user_{}",user["username"].as_str().map(str::to_string).unwrap_or_else(||n(&user["telegram_id"]).to_string()))};
             request["email"]=json!(format!("{prefix}_{}",&uuid::Uuid::new_v4().simple().to_string()[..10]));
             request["sub"]=json!(uuid::Uuid::new_v4().simple().to_string());
             request["tg"]=user["telegram_id"].clone();
@@ -271,6 +274,7 @@ pub async fn mutate(
             request["old_email"]=k["panel_email"].clone();
             request["old_sub"]=k["sub_id"].clone();
         }
+        if act=="replace" && edition::free(&tx)?{tx.execute("UPDATE free_keys SET replaced=unixepoch() WHERE key_id=?",[kid])?;}
         tx.execute("INSERT INTO account_operations(id,user_id,kind,idempotency_key,fingerprint,request_json,created_at) VALUES(?,?,?,?,?,?,unixepoch())",params![op,uid,kind,idem,fp,request.to_string()])?;
         if act=="rename"{
             let name=s(&data["name"]).trim();
@@ -298,8 +302,15 @@ pub async fn mutate(
         }
         state["deleted"] = json!(true);
     } else if action == "device" {
-        connect(app, &key)
-            .await?
+        let panel = connect(app, &key).await?;
+        if app.cfg.free() {
+            let row = panel.record(s(&key["panel_email"])).await?;
+            require(
+                Panel::client(&row)["subId"] == key["sub_id"] && !s(&key["sub_id"]).is_empty(),
+                "panel_identity_changed",
+            )?;
+        }
+        panel
             .devices(s(&key["panel_email"]), Some(n(&b["device"])))
             .await?;
         state["deleted"] = json!(true);

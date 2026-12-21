@@ -1,5 +1,6 @@
 /** Public v1 read models. Commercial decisions are supplied by the server. */
 export interface AuthSettings {
+  email_login_available?: boolean;
   email_recovery_available: boolean;
   password_recovery_available: boolean;
   telegram_login_available?: boolean;
@@ -11,7 +12,7 @@ export interface PhoneVerification {
   code_length: number | null; proof: string | null;
 }
 export interface ModuleAvailability { module_id: string; version: string; api_version: number; state: string; }
-export interface Bootstrap { api_version: number; auth: AuthSettings; features: Record<string, boolean>; modules?: ModuleAvailability[]; }
+export interface Bootstrap { edition?: "free" | "commercial"; donation?: { enabled: boolean; title: string; url: string }; api_version: number; auth: AuthSettings; features: Record<string, boolean>; modules?: ModuleAvailability[]; }
 export interface Session { account_id: number; telegram_id: number | null; source: string; expires_at: number; recovery_code?: string; }
 export interface Profile {
   account_id: number; telegram_id: number | null; username: string | null;

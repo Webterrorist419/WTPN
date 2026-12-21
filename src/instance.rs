@@ -67,6 +67,10 @@ pub fn prepare(file: &Path, dest: &Path, root: &Path) -> Result<()> {
                         .is_none_or(|(id, _)| id != bot_id),
                     "duplicate Telegram bot"
                 );
+                ensure!(
+                    cfg.web_origin.is_none() || item.web_origin != cfg.web_origin,
+                    "domain already configured"
+                );
                 ports.insert(item.web_port.unwrap_or(18764));
             }
             if old.is_file() && !old.is_symlink() {
@@ -99,6 +103,22 @@ pub fn with_web(file: &Path, dest: &Path, url: &str) -> Result<()> {
         Some(url.to_string())
     };
     validate(&cfg)?;
+    if cfg.web_origin.is_some()
+        && let Some(base) = file.parent().and_then(Path::parent)
+        && base.is_dir()
+    {
+        for entry in std::fs::read_dir(base)? {
+            let item = entry?;
+            let other = item.path().join("rust-config.json");
+            if item.file_type()?.is_dir() && other != file && other.is_file() && !other.is_symlink()
+            {
+                ensure!(
+                    config::read(&other)?.web_origin != cfg.web_origin,
+                    "domain already configured"
+                );
+            }
+        }
+    }
     config::private_write(dest, &serde_json::to_vec_pretty(&cfg)?)
 }
 

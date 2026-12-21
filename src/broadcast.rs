@@ -63,7 +63,7 @@ pub async fn control(app: &App, action: &str, nonce: &str) -> Result<Value> {
     })
     .await?;
     require(
-        app.cfg.admin_ids.contains(&n(&v["chat_id"])) && n(&v["message_id"]) > 0,
+        app.admins().contains(&n(&v["chat_id"])) && n(&v["message_id"]) > 0,
         INVALID,
     )?;
     call(app, "stopPoll", v).await?;
@@ -81,7 +81,7 @@ pub fn active(c: &Connection) -> Result<String> {
 }
 
 async fn relay(app: &App, method: &str, chat: i64, from: i64, mid: i64) -> Result<i64> {
-    require(app.cfg.admin_ids.contains(&from) && mid > 0, INVALID)?;
+    require(app.admins().contains(&from) && mid > 0, INVALID)?;
     let out = call(
         app,
         method,

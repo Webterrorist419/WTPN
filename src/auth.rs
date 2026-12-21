@@ -108,6 +108,10 @@ pub async fn current(app: &App, h: &HeaderMap, post: bool) -> Result<Value> {
     }
     Ok(u)
 }
+const DEVICE: &str = "__Host-wtpn_device";
+pub fn device(h: &HeaderMap) -> String {
+    cookie(h, DEVICE).to_owned()
+}
 pub fn issue(
     c: &Connection,
     id: i64,
@@ -115,6 +119,7 @@ pub fn issue(
     source: &str,
     method: &str,
     code: Option<String>,
+    previous_device: &str,
 ) -> Result<Response> {
     let u = one(
         c,
@@ -122,6 +127,22 @@ pub fn issue(
         [id, version],
     )?;
     require(!u.is_null(), AUTH)?;
+    // A device cookie suppresses duplicate alerts only. It never authenticates the user.
+    const REMEMBER: i64 = 180 * 86400;
+    let known=previous_device.len()==43
+        && previous_device.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')
+        && c.execute("UPDATE login_devices SET expires=unixepoch()+? WHERE user_id=? AND token_hash=? AND expires>unixepoch()",params![REMEMBER,id,digest(previous_device)])?==1;
+    let device = if known {
+        previous_device.to_owned()
+    } else {
+        let token = token(32);
+        c.execute(
+            "INSERT INTO login_devices VALUES(?,?,unixepoch()+?)",
+            params![id, digest(&token), REMEMBER],
+        )?;
+        mail::event(c, id, "login")?;
+        token
+    };
     let (secret, csrf, expires) = (token(32), token(32), now() + TTL);
     c.execute("INSERT INTO account_sessions(token_hash,csrf_hash,user_id,source,credential_version,created_at,authenticated_at,expires_at,authentication_method) VALUES(?,?,?,?,?,unixepoch(),unixepoch(),?,?)",params![digest(&secret),digest(&csrf),id,source,version,expires,if method=="linked"{"password"}else{method}])?;
     c.execute(
@@ -137,13 +158,23 @@ pub fn issue(
     }
     Ok(response(
         v,
-        &[(COOKIE, &secret, TTL), (CSRF, &csrf, TTL), (BROWSER, "", 0)],
+        &[
+            (COOKIE, &secret, TTL),
+            (CSRF, &csrf, TTL),
+            (BROWSER, "", 0),
+            (DEVICE, &device, REMEMBER),
+        ],
     ))
+}
+pub async fn throttle(app: &App, kind: &'static str, h: &HeaderMap, id: &str) -> Result<()> {
+    let ip = header(h, "x-real-ip").to_owned();
+    let subject = id.to_owned();
+    db::run(&app.db, move |c| limit(c, kind, &ip, &subject)).await
 }
 fn limit(c: &Connection, kind: &str, ip: &str, id: &str) -> Result<()> {
     let (ips, accounts, window) = if matches!(
         kind,
-        "auth/register" | "auth/email/request" | "account/recovery/email"
+        "auth/register" | "auth/otp/request" | "auth/email/request" | "account/recovery/email"
     ) {
         (5, 5, 600)
     } else {
@@ -168,7 +199,7 @@ fn limit(c: &Connection, kind: &str, ip: &str, id: &str) -> Result<()> {
 }
 pub fn settings(c: &Connection, config: &config::Config) -> Result<Value> {
     Ok(
-        json!({"telegram_login_available":setting(c,"web_telegram_login_enabled")?=="1"&&config.bot_token.contains(':'),"email_recovery_available":setting(c,"web_recovery_email_enabled")?=="1"&&config.smtp.is_some(),"password_recovery_available":true}),
+        json!({"email_login_available":mail::enabled(c,config)?,"telegram_login_available":setting(c,"web_telegram_login_enabled")?=="1"&&config.bot_token.contains(':'),"email_recovery_available":setting(c,"web_recovery_email_enabled")?=="1"&&mail::enabled(c,config)?,"password_recovery_available":true}),
     )
 }
 fn validate_login(s: &str) -> Result<()> {
@@ -256,8 +287,8 @@ async fn oidc(app: &App, raw: &str, client: i64) -> Result<Value> {
 }
 fn fresh(u: &Value) -> Result<()> {
     require(
-        u["authentication_method"] == "telegram"
-            && n(&u["telegram_id"]) > 0
+        (u["authentication_method"] == "telegram" && n(&u["telegram_id"]) > 0
+            || u["authentication_method"] == "email")
             && n(&u["authenticated_at"]) >= now() - 300,
         "reauthentication_required",
     )
@@ -303,6 +334,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
             &[(COOKIE, "", 0), (CSRF, "", 0)],
         ));
     }
+    let previous_device = device(h);
     let login = s(&b["login"]).to_ascii_lowercase();
     let phone = s(&b["phone"]).replace([' ', '(', ')', '-'], "");
     let identity = if user > 0 {
@@ -363,7 +395,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
             if web{require(tx.execute("DELETE FROM telegram_login_challenges WHERE browser_hash=? AND nonce_hash=? AND expires_at>unixepoch()",[browser,digest(s(&tg["nonce"]))])?==1,TG)?;}
             let id=db::user(&tx,&tg,"")?;
             let version=n(&one(&tx,"SELECT version FROM account_credentials WHERE user_id=?",[id])?["version"]);
-            let r=issue(&tx,id,version,if web{"site"}else{"mini_app"},"telegram",None)?;
+            let r=issue(&tx,id,version,if web{"site"}else{"mini_app"},"telegram",None,&previous_device)?;
             tx.commit()?;Ok(r)
         }).await;
     }
@@ -416,7 +448,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
     if route == "auth/login" {
         password(new_pw, existing()).await?;
         return db::run(&app.db, move |c| {
-            issue(c, uid, ver, "site", "password", None)
+            issue(c, uid, ver, "site", "password", None, &previous_device)
         })
         .await;
     }
@@ -435,6 +467,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
     } else if reset {
         require(!cred["login"].is_null(), AUTH)?;
         if !public {
+            require(u["authentication_method"] == "telegram", AUTH)?;
             fresh(&u)?;
         } else if !from_email {
             require(
@@ -474,13 +507,15 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
     db::run(&app.db,move|c|{
         let tx=c.transaction()?;
         if !public{require(!session(&tx,s(&u["token_hash"]))?.is_null(),AUTH)?;}
-        let id=if register{db::user(&tx,&Value::Null,s(&b["referral_code"]))?}else{uid};
+        let id=if register{db::user(&tx,&Value::Null,if edition::free(&tx)?{""}else{s(&b["referral_code"])})?}else{uid};
         let current=one(&tx,"SELECT version,recovery_hash FROM account_credentials WHERE user_id=?",[id])?;
         require(id>0&&n(&current["version"])==ver,AUTH)?;
         if from_email{
             let email=one(&tx,"DELETE FROM account_email_tokens WHERE user_id=? AND credential_version=? AND token_hash=? AND id=? AND expires_at>unixepoch() RETURNING email",params![id,ver,proof,email_id])?;
             require(!email.is_null(),AUTH)?;
-            if verify{tx.execute("UPDATE account_credentials SET recovery_email=? WHERE user_id=?",params![s(&email["email"]),id])?;}
+            if verify{
+                require(one(&tx,"SELECT 1 FROM contact WHERE email=?1 AND user_id<>?2 UNION ALL SELECT 1 FROM account_credentials WHERE lower(recovery_email)=lower(?1) AND user_id<>?2",params![s(&email["email"]),id])?.is_null(),"link_conflict")?;
+                tx.execute("UPDATE account_credentials SET recovery_email=? WHERE user_id=?",params![s(&email["email"]),id])?;}
         }
         let result=if verify||route=="account/recovery/email/remove"{
             if !verify{
@@ -493,6 +528,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
                 if public&&!from_email{require(current["recovery_hash"]==proof,AUTH)?;}
                 tx.execute("UPDATE account_credentials SET version=version+1,password_hash=?,updated_at=unixepoch() WHERE user_id=?",params![encoded,id])?;
                 invalidate(&tx,id)?;
+                mail::event(&tx,id,"recovery")?;
             }
             tx.execute("UPDATE account_credentials SET recovery_hash=?,updated_at=unixepoch() WHERE user_id=?",params![digest(&code),id])?;
             response(json!({"recovery_code":code}),if reset{&[(COOKIE,"",0),(CSRF,"",0)]}else{&[]})
@@ -500,7 +536,7 @@ pub async fn handle(app: &App, route: &str, h: &HeaderMap, u: Value, b: Value) -
             require(one(&tx,"SELECT 1 FROM account_credentials WHERE login=? AND user_id<>?",params![login,id])?.is_null(),if register{"registration_failed"}else{"login_unavailable"})?;
             tx.execute("INSERT INTO account_credentials(user_id,login,password_hash,recovery_hash,terms_accepted_at,updated_at,version) VALUES(?,?,?,?,unixepoch(),unixepoch(),?) ON CONFLICT(user_id) DO UPDATE SET login=excluded.login,password_hash=excluded.password_hash,recovery_hash=excluded.recovery_hash,phone=NULL,phone_verified=0,version=excluded.version,updated_at=unixepoch(),terms_accepted_at=coalesce(terms_accepted_at,unixepoch())",params![id,login,encoded,digest(&code),ver+1])?;
             invalidate(&tx,id)?;
-            issue(&tx,id,ver+1,if set_login{s(&u["source"])}else{"site"},"password",Some(code))?
+            issue(&tx,id,ver+1,if set_login{s(&u["source"])}else{"site"},"password",Some(code),&previous_device)?
         }else{bail!(Fault("route_not_found"))};
         tx.commit()?;Ok(result)
     }).await
@@ -513,15 +549,13 @@ async fn mail(
     bind: bool,
     session_id: String,
 ) -> Result<()> {
-    use lettre::{
-        AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-        transport::smtp::authentication::Credentials,
-    };
-    let cfg = app
-        .cfg
-        .smtp
-        .as_ref()
-        .ok_or(Fault("email_recovery_unavailable"))?;
+    use lettre::{AsyncTransport, Message};
+    let app2 = app.clone();
+    let cfg = db::run(&app.db, move |c| {
+        require(mail::enabled(c, &app2.cfg)?, "email_recovery_unavailable")?;
+        mail::options(c, &app2.cfg)
+    })
+    .await?;
     require(
         address.len() <= 254 && address.parse::<lettre::Address>().is_ok(),
         "email_invalid",
@@ -538,20 +572,11 @@ async fn mail(
         .replace("{link}", &link)
         .replace("{code}", &code);
     let msg = Message::builder()
-        .from(cfg.from.parse()?)
+        .from(s(&cfg["from"]).parse()?)
         .to(address.parse()?)
         .subject(s(&seed["recovery_email.subject"]))
         .body(text)?;
-    let mut builder = if cfg.tls == "implicit" {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&cfg.host)?
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&cfg.host)?
-    }
-    .port(cfg.port);
-    if !cfg.username.is_empty() {
-        builder = builder.credentials(Credentials::new(cfg.username.clone(), cfg.password.clone()));
-    }
-    let mailer = builder.build();
+    let mailer = mail::transport(&app.cfg, &cfg)?;
     db::run(&app.db,move|c|{
         if bind{require(n(&session(c,&session_id)?["user_id"])==uid,AUTH)?;}
         c.execute("INSERT OR REPLACE INTO account_email_tokens(id,token_hash,user_id,credential_version,purpose,email,expires_at) VALUES(?,?,?,?,?,?,unixepoch()+1800)",params![id,digest(code),uid,version,if bind{"verify"}else{"reset"},address])?; Ok(())

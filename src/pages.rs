@@ -162,16 +162,20 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             vars.insert("keys_active".into(), active.to_string());
             vars.insert("keys_expired".into(), (items.len() - active).to_string());
         }
-        let catalog = api::catalog(
-            c,
-            uid,
-            if matches!(screen, "payment_tariff_select" | "payment_method_select") {
-                kid
-            } else {
-                0
-            },
-            false,
-        )?;
+        let catalog = if app.cfg.free() {
+            json!({"tariffs":[]})
+        } else {
+            api::catalog(
+                c,
+                uid,
+                if matches!(screen, "payment_tariff_select" | "payment_method_select") {
+                    kid
+                } else {
+                    0
+                },
+                false,
+            )?
+        };
         slots = catalog["tariffs"].as_array().cloned().unwrap_or_default();
         vars.insert(
             "tariffs".into(),
@@ -232,7 +236,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             action.insert("btn_intent_cancel".into(), "cmd_buy".into());
         }
     }
-    if view == "trial" || view == "main" {
+    if !app.cfg.free() && (view == "trial" || view == "main") {
         let offers = api::offers(c, uid)?;
         if let Some(trial) = offers.iter().find(|r| {
             if kid == 0 {
@@ -497,7 +501,11 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     // Older databases may still contain the full QR card and custom attachments.
     let delivery = matches!(view, "key_delivery" | "key_delivery_partial");
+    if app.cfg.free() {
+        vars.insert("user_balance".into(), String::new());
+    }
     let text = match view {
+        "key_details" if app.cfg.free() => edition::card(&key),
         "key_delivery" => expand(&delivery_title(c, &app.seed)?, &vars),
         "key_delivery_partial" => s(&app.seed["page.key_delivery_partial.text"]).to_owned(),
         _ => expand(s(&raw["text"]), &vars),
@@ -636,7 +644,19 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         }
     }
     let mut kb: Vec<_> = keyboard.into_values().collect();
-    if view == "key_details" {
+    if app.cfg.free() && view == "main" {
+        kb = edition::main_menu(app, c)?;
+    }
+    if app.cfg.free() && view == "my_keys_empty" {
+        return Ok(page(
+            "У вас пока нет подписки",
+            vec![
+                vec![btn("🔑 Получить подписку", "free")],
+                vec![telegram::home(app)],
+            ],
+        ));
+    }
+    if view == "key_details" && !app.cfg.free() {
         let offset = kb
             .iter()
             .position(|row| {
@@ -646,7 +666,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             .unwrap_or(kb.len());
         kb.splice(offset..offset, addons::buttons(c, &app.seed, uid, kid)?);
     }
-    if view == "main" && app.cfg.admin_ids.contains(&chat) {
+    if view == "main" && app.admins().contains(&chat) {
         kb.push(vec![btn("⚙️ Админ-панель", "admin_panel")]);
     }
     let mut result = page(&text, kb);

@@ -13,6 +13,8 @@ pub struct Smtp {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default, alias = "WTPN_EDITION")]
+    pub edition: edition::Edition,
     pub bot_token: String,
     pub admin_ids: Vec<i64>,
     pub language: String,
@@ -26,8 +28,11 @@ pub struct Config {
     pub web_port: Option<u16>,
 }
 pub fn read(file: &Path) -> Result<Config> {
-    let cfg: Config = serde_json::from_slice(&std::fs::read(file)?)
+    let mut cfg: Config = serde_json::from_slice(&std::fs::read(file)?)
         .map_err(|_| anyhow!("invalid configuration JSON"))?;
+    if let Ok(mode) = std::env::var("WTPN_EDITION") {
+        cfg.edition = serde_json::from_value(json!(mode))?;
+    }
     db::seed(&cfg.language, false)?;
     for item in cfg.telegram_api.iter().chain(&cfg.telegram_oauth) {
         let url = url::Url::parse(item)?;
@@ -179,6 +184,7 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
         None
     };
     let cfg = Config {
+        edition: Default::default(),
         bot_token: get("BOT_TOKEN", "")?,
         admin_ids: serde_json::from_value(
             literal(&src, "ADMIN_IDS")?.context("missing ADMIN_IDS")?,

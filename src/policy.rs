@@ -26,7 +26,7 @@ fn ban(c: &mut Connection, uid: i64, banned: bool, admins: &[i64]) -> Result<()>
 }
 pub async fn change_access(app: &App, uid: i64, banned: bool) -> Result<i64> {
     let _lock = keys::lock(uid).lock().await;
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     let pending=db::run(&app.db,move|c|{
         ban(c,uid,banned,&admins)?;
         rows(c,"SELECT k.id FROM vpn_keys k JOIN rust_key_sync s ON s.key_id=k.id WHERE k.user_id=? AND s.access_dirty=1",[uid])
@@ -170,7 +170,7 @@ async fn monthly(app: &App, uid: i64, kid: i64, state: &str) -> Result<()> {
 pub async fn run(app: &App) -> Result<()> {
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let tasks=db::run(&app.db,move|c|{
-        schedule(c,&date)?;
+        if edition::free(c)?{let tx=c.transaction()?;edition::schedule(&tx)?;tx.commit()?;}else{schedule(c,&date)?;}
         rows(c,"SELECT k.id,k.user_id,x.access_dirty,x.reset_stage FROM rust_key_sync x
             JOIN vpn_keys k ON k.id=x.key_id JOIN users u ON u.id=k.user_id AND u.deletion_pending=0
             WHERE x.next_try<=unixepoch() AND (x.access_dirty=1 OR x.reset_stage!='')

@@ -107,6 +107,7 @@ fn charge(c: &mut Connection, uid: i64, kid: i64, q: &Value, nonce: &str) -> Res
         "UPDATE vpn_keys SET traffic_limit=?,traffic_notified_pct=100 WHERE id=? AND user_id=?"
     };
     require(tx.execute(sql, [n(&q["new"]), kid, uid])? == 1, BAD)?;
+    tx.execute("INSERT INTO mail_queue(user_id,kind,payload) SELECT user_id,?,? FROM contact WHERE user_id=? AND email IS NOT NULL",params![if q["kind"]=="device"{"devices"}else{"traffic"},json!({"amount":cost,"currency":q["currency"]}).to_string(),uid])?;
     lifecycle::log(&tx, kid, "key_plan_changed", nonce, q)?;
     tx.execute("INSERT INTO rust_key_sync(key_id,reset_stage) VALUES(?,'admin-push') ON CONFLICT(key_id) DO UPDATE SET reset_stage='admin-push',next_try=0",[kid])?;
     tx.commit()?;

@@ -59,8 +59,8 @@ pub async fn receive(
         format!("@{}", html(label))
     };
     let mut delivered = false;
-    for &admin in &app.cfg.admin_ids {
-        if app.cfg.admin_ids.contains(&assigned) && assigned != admin {
+    for &admin in &app.admins() {
+        if app.admins().contains(&assigned) && assigned != admin {
             continue;
         }
         let Ok(sent) = call(
@@ -101,7 +101,7 @@ pub async fn receive(
 }
 
 async fn claim(app: &App, admin: i64, tid: i64) -> Result<i64> {
-    let admins = app.cfg.admin_ids.clone();
+    let admins = app.admins();
     let (dest,notices,delete)=db::run(&app.db,move|c|{
         let tx=c.transaction()?;
         let row=one(&tx,"UPDATE support_threads SET assigned_admin_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND channel='telegram' AND status='open'

@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.1.6
+default_release=rust-v0.2.0
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -323,6 +323,7 @@ list_instances() {
             if [[ $prefix == yadrenovpn ]]; then account=yadreno-$name; fi
 
             note=
+            if [[ -f $folder/rust-config.json ]] && grep -Eq '"(edition|WTPN_EDITION)"[[:space:]]*:[[:space:]]*"free"' "$folder/rust-config.json"; then note=' · FREE WTPN'; fi
             if managed_service "$service" "$folder" "$account"; then
                 removable+=("$prefix/$name")
             elif instance_files "$folder" || instance_service "$service" "$folder" "$account"; then
@@ -436,7 +437,7 @@ WTPN_TLS
     fi
 }
 menu() {
-    local choice action name selected source tmp lang admins token port
+    local choice action name selected source tmp lang admins token port edition email_choice
     while true; do
         cat <<'WTPN_MENU'
 
@@ -456,6 +457,8 @@ menu() {
 │   9  📥  Обновить                          │
 │  10  🕒  Откатить обновление               │
 │  11  💾  Восстановить базу                 │
+│  14  📧  Почтовый сервер SMTP              │
+│  15  💾  Создать копию базы                │
 ├────────────────────────────────────────────┤
 │  12  🧹  Удалить один экземпляр            │
 │  13  🚨  Удалить все экземпляры            │
@@ -477,11 +480,23 @@ WTPN_MENU
                     for selected in "${removable[@]}"; do run_action remove "$selected" "${selected#*/}" || break; done
                 fi
                 continue ;;
-            1|3|4|5|6|7|8|9|10|11|12) ;;
+            1|3|4|5|6|7|8|9|10|11|12|14|15) ;;
             *) continue ;;
         esac
         if [[ $choice == 1 ]]; then
+            cat <<'EDITIONS'
+╭────────────────────────────────────────────╮
+│          WTPN  ·  Выбор редакции           │
+├────────────────────────────────────────────┤
+│   1  💼  WTPN · коммерческая               │
+│   2  🔑  FREE WTPN · бесплатная            │
+│   0  ↩   Назад                             │
+╰────────────────────────────────────────────╯
+EDITIONS
+            read -rp 'Редакция > ' edition
+            case $edition in 1) edition=commercial ;; 2) edition=free ;; *) continue ;; esac
             read -rp 'Имя экземпляра > ' name
+            if [[ $edition == free ]]; then name=free-$name; fi
             [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
         else
             (( ${#instances[@]} )) || continue
@@ -504,7 +519,7 @@ WTPN_MENU
                 read -rp 'Язык (ar de en es fa fr id ja pt ru sk tr vi zh-CN zh-TW) [ru] > ' lang
                 read -rp 'Telegram ID администраторов через запятую > ' admins
                 read -rp 'Порт [авто] > ' port
-                read -rp 'Токен Telegram (ввод виден) > ' token
+                read -rsp 'Токен Telegram > ' token; printf '\n'
                 lang=${lang:-ru}
                 admins=${admins// /}
                 if [[ ! $lang =~ ^[A-Za-z-]+$ || ! $admins =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ || ! $token =~ ^[0-9]+:[A-Za-z0-9_-]+$ || ! ${port:-null} =~ ^([0-9]+|null)$ ]]; then
@@ -512,17 +527,21 @@ WTPN_MENU
                 fi
                 tmp=$(mktemp)
                 trap 'rm -f -- "$tmp"' EXIT
-                printf '{"bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_port":%s}\n' "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
+                printf '{"edition":"%s","bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_port":%s}\n' "$edition" "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
                 unset token
                 if run_action install "$name" "$source" "$tmp"; then
                     rm -f -- "$tmp"; trap - EXIT
                     web_menu "wtpn/$name" || :
+                    read -rp 'Настроить электронную почту сейчас? 1. Да  2. Позже [2] > ' email_choice
+                    if [[ $email_choice == 1 ]]; then run_action smtp "wtpn/$name" || :; fi
                 else
                     rm -f -- "$tmp"; trap - EXIT
                 fi ;;
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
                 run_action "$action" "$selected" || : ;;
+            14) run_action smtp "$selected" || : ;;
+            15) run_action backup "$selected" || : ;;
             7) web_menu "$selected" || : ;;
             8) run_action web-off "$selected" || : ;;
             9) read -rp "Тег или каталог с архивом [$default_release] > " source
@@ -610,6 +629,30 @@ exists=0
 case "$action" in
     install) [[ $exists == 0 && ! -e $service && -f $config ]] || fail "install NAME VERSION CONFIG.json требует новый экземпляр и конфигурацию" ;;
     remove) remove_instance; exit 0 ;;
+    smtp|backup)
+        instance_service "$service" "$folder" "$account" || fail "Проверьте службу"
+        cd "$folder"
+        if [[ $action == backup ]]; then
+            runuser -u "$account" -- "./$prefix" --backup-db
+            exit 0
+        fi
+        read -rp 'SMTP-сервер > ' host
+        read -rp 'Порт [465] > ' port
+        read -rp 'TLS или STARTTLS [TLS] > ' tls
+        read -rp 'Имя пользователя [-] > ' username
+        read -rsp 'Пароль приложения > ' pass; printf '\n'
+        read -rp 'Адрес отправителя > ' sender
+        read -rp 'Имя отправителя [WTPN] > ' sender_name
+        read -rp 'Reply-To [-] > ' reply
+        read -rp 'Тайм-аут в секундах [15] > ' timeout
+        read -rp 'Писем в минуту [30] > ' rate
+        read -rp 'Число повторов [3] > ' retries
+        read -rp 'Адрес тестового письма [Enter — пропустить] > ' test
+        printf '%s\n' "$host" "${port:-465}" "${tls:-tls}" "${username:--}" "${pass:--}" "$sender" "${sender_name:-WTPN}" "${reply:--}" "${timeout:-15}" "${rate:-30}" "${retries:-3}" "$test" |
+            runuser -u "$account" -- "./$prefix" --smtp || fail "Проверьте SMTP и учётные данные"
+        unset pass
+        printf '✅ SMTP настроен\n'
+        exit 0 ;;
     start|stop|restart|status|logs)
         [[ -f $service && -d $folder ]] || fail "Не найден каталог экземпляра или файл $service"
         instance_service "$service" "$folder" "$account" || fail "Служба не соответствует экземпляру"

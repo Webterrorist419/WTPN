@@ -11,7 +11,7 @@ import { text } from '../i18n/runtime';
 
 export function Account() {
   const back = useBack();
-  const { navigate, logout } = useApp();
+  const { navigate, logout, bootstrap } = useApp();
   const state = useResource<Profile>('/me');
   const action = useAction();
   return <><PageHeading title={t.account} back={back} /><div className="account-page">
@@ -29,7 +29,7 @@ export function Account() {
         <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={t.credentials} onClick={() => navigate('credentials')} />
         <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={text('app.recoverySettings')} onClick={() => navigate('recovery')} />
         {!profile.telegram_id && <RowButton icon={<Send size={22} aria-hidden="true" />} title={t.telegramLink} onClick={() => navigate('telegram-link')} />}
-        <RowButton icon={<Download size={22} aria-hidden="true" />} title={t.import} onClick={() => navigate('import')} />
+        {bootstrap.edition !== "free" && <RowButton icon={<Download size={22} aria-hidden="true" />} title={t.import} onClick={() => navigate('import')} />}
       </div>
     </section>}</Resource>
     <Failure error={action.error} /><div className="button-row"><Button tone="quiet" disabled={action.busy} onClick={() => action.run(logout)}>{t.logout}</Button></div>

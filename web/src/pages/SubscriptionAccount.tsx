@@ -90,7 +90,7 @@ export function SubscriptionList() {
 
 export function SubscriptionDetails() {
   const back = useBack();
-  const { api, param, navigate, refresh } = useApp();
+  const { api, param, navigate, refresh, bootstrap } = useApp();
   const state = useResource<Subscription>('/subscriptions/' + encodeURIComponent(param));
   const action = useAction();
   const [edit, setEdit] = useState<'rename' | 'configure' | 'replace' | 'delete' | null>(null);
@@ -121,9 +121,9 @@ export function SubscriptionDetails() {
           return <RowButton key={verb} icon={<Icon size={21} aria-hidden="true" />} title={t[verb]} onClick={() => start(verb)} />;
         })}
       </section>}
-      <section className="panel row-group"><RowButton icon={<History size={21} aria-hidden="true" />} title={t.history} onClick={() => navigate('history/' + item.id)} />
+      {bootstrap.edition !== "free" && <section className="panel row-group"><RowButton icon={<History size={21} aria-hidden="true" />} title={t.history} onClick={() => navigate('history/' + item.id)} />
         {item.actions['key.delete']?.allowed && <RowButton danger icon={<Trash2 size={21} aria-hidden="true" />} title={t.delete} onClick={() => start('delete')} />}
-      </section>
+      </section>}
       {item.pending_operations.length > 0 && <section className="panel row-group">{item.pending_operations.map(operation => <RowButton icon={<RefreshCw size={21} aria-hidden="true" />} key={operation.id} title={t.checkOperation} onClick={() => navigate('operation/' + encodeURIComponent(operation.id))} />)}</section>}
     </div>
   </div>}</Resource>

@@ -163,6 +163,7 @@ async fn deliver(app: &App, row: Value) -> Result<()> {
 }
 pub async fn run(app: &App) -> Result<()> {
     let batch=db::run(&app.db,|c|rows(c,"SELECT t.*,u.telegram_id FROM rust_notices t JOIN users u ON u.id=t.recipient WHERE t.next_at<=unixepoch()
+        AND NOT EXISTS(SELECT 1 FROM contact e WHERE e.user_id=u.id AND e.telegram=0)
         AND u.is_bot_blocked=0 AND u.is_banned=0 AND u.telegram_id>0 AND u.deletion_pending=0 AND u.merged_into_user_id IS NULL
         AND (t.order_id IS NULL OR EXISTS(SELECT 1 FROM payments p WHERE t.order_id=p.order_id AND p.status='paid' AND p.fulfillment_status='completed'))
         ORDER BY t.next_at LIMIT 32",[])).await?;
