@@ -242,6 +242,9 @@ impl Draft {
                     (format!("⚠️ 3x-ui {}\n{reason}",html(&version)), retry)
                 } else {
                     let info=format!("✅ Подключение проверено · 3x-ui {}\n{stats}\n\nСохраните сервер и выберите инбаунды для подписок.",html(&version));
+                    let info=if self.edit.is_none(){
+                        format!("{info}\nБот автоматически подгрузит ключи существующих пользователей.")
+                    }else{info};
                     self.checked_version=Some(version);
                     (info,line("✅ Сохранить",&self.callback("save")))
                 }
@@ -339,6 +342,7 @@ async fn save(app: &App, chat: i64, draft: Draft) -> Result<Value> {
         Ok(id)
     })
     .await?;
+    let report = server_keys::load(app, sid).await;
     match inbounds(
         app,
         chat,
@@ -349,14 +353,16 @@ async fn save(app: &App, chat: i64, draft: Draft) -> Result<Value> {
     {
         Ok(mut view) => {
             view["text"] = json!(format!(
-                "✅ Сервер добавлен. Выберите инбаунды для подписок.\n\n{}",
+                "✅ Сервер добавлен.\n{report}\nВыберите инбаунды для подписок.\n\n{}",
                 s(&view["text"])
             ));
             Ok(view)
         }
         Err(_) => Ok(menu(
             app,
-            "Сервер сохранён. Не удалось получить список инбаундов. Повторите выбор перед выдачей подписок.",
+            &format!(
+                "Сервер сохранён.\n{report}\nНе удалось получить список инбаундов. Повторите выбор перед выдачей подписок."
+            ),
             vec![line(
                 "☑️ Выбрать инбаунды",
                 &format!("admin_inbounds:{sid}"),

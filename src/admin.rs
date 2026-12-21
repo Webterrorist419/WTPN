@@ -110,6 +110,15 @@ async fn inbounds(app: &App, chat: i64, cmd: &[&str], previous: &Value) -> Resul
             Ok(keys)
         })
         .await?;
+        // Saving the first inbound selection must not rewrite clients just imported from 3x-ui.
+        if srv["selected_inbound_ids"] == "[]" && !keys.is_empty() {
+            return Ok(menu(
+                app,
+                "✅ Инбаунды для новых подписок сохранены. Подключения существующих клиентов в 3x-ui остались без изменений.",
+                vec![],
+                &format!("admin_server:{id}"),
+            ));
+        }
         let modified = panel::Panel::connect(app, panel::server(app, id).await?).await?;
         let mut applied = 0;
         for key in &keys {
@@ -524,6 +533,7 @@ async fn dispatch(
                 title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
                 buttons.push(line("Проверить подключение и версию",&format!("admin_cfg:check:{id}")));
                 buttons.push(line("🔄 Синхронизация и ноды",&format!("admin_sync:menu:{id}")));
+                buttons.push(line("🔑 Подгрузить ключи из 3x-ui",&format!("admin_sync:reload:{id}")));
                 buttons.push(vec![btn("Название",&format!("admin_field:srvname:{id}")),btn("Лимит",&format!("admin_field:capacity:{id}"))]);
                 buttons.push(line("⚙️ Подключение к панели",&format!("admin_field:connection:{id}")));
                 buttons.push(line("☑️ Инбаунды",&format!("admin_inbounds:{id}")));

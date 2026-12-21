@@ -55,6 +55,8 @@ class Telegram(BaseHTTPRequestHandler):
         if not authorized or not self.server.panel_ready:
             self.send_error(403)
             return
+        if path == "panel/api/clients/list/paged" and getattr(self.server, "imports", None):
+            return self.panel({"total":len(self.server.imports), "items":self.server.imports})
         if path == "panel/api/clients/get/client1":
             if self.server.old_removed:
                 return self.panel(None)
@@ -310,6 +312,53 @@ def server_setup_test(work,fixture):
         assert not db.execute("SELECT 1 FROM server_groups WHERE server_id=?",(sid,)).fetchone()
         assert not db.execute("SELECT 1 FROM servers WHERE id=?",(sid,)).fetchone()
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    # Removing a populated offline server must not call or delete the remote clients.
+    fixture.panel_ready=False
+    ask = f"admin_sync:remove:{dest}"
+    title, drop = confirm_for(ask,"admin_sync:drop:")
+    assert "автоматически отвяжет" in title
+    with sqlite3.connect(dbfile) as db:
+        user_count = db.execute("SELECT count(*) FROM users").fetchone()[0]
+        other_uid=db.execute("INSERT INTO users(telegram_id,referral_code) VALUES(907777,'extra1')").lastrowid
+        duplicate_uid=db.execute("INSERT INTO users(telegram_id,referral_code) VALUES(908888,'extra2')").lastrowid
+        web_uid=db.execute("INSERT INTO users(referral_code) VALUES('web-only')").lastrowid
+        web_key=db.execute("INSERT INTO vpn_keys(user_id,server_id,panel_email,sub_id,tariff_id,traffic_used) VALUES(?,?,'site_old','web-sub',1,70)",(web_uid,dest)).lastrowid
+    assert "устарело" in step(977,drop)[0]
+    _,drop=confirm_for(ask,"admin_sync:drop:")
+    assert "Отвязано ключей — 2" in step(978,drop)[0]
+    with sqlite3.connect(dbfile) as db:
+        assert not db.execute("SELECT 1 FROM servers WHERE id=?",(dest,)).fetchone()
+        assert db.execute("SELECT server_id,panel_email,sub_id,tariff_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(None,None,None,tid)
+        assert db.execute("SELECT count(*) FROM rust_detached_keys WHERE key_id IN (?,?)",(kid,web_key)).fetchone()==(2,)
+    fixture.panel_ready=True
+    def remote(email,sub,tg):
+        return {"email":email,"subId":sub,"tgId":tg,"enable":True,"expiryTime":-3600000,
+                "limitHwid":3,"totalGB":1000,"traffic":{"up":10,"down":12},"inboundIds":[7]}
+    fixture.imports=[remote("user_new","changed-sub","1"),remote("new","fresh",907777),
+                     remote("site_old","web-sub",0),remote("foreign","other",909999),
+                     remote("dup1","dup-a",908888),remote("dup2","dup-b",908888)]
+    step(979,"admin_addserver")
+    _,groups=step(980,"admin_addsrv:token")
+    step(981,action(groups,"group"))
+    step(982,"Replacement",True)
+    step(983,host+"/token",True)
+    _,kb=step(984,"local-api-key",True)
+    title,kb=step(985,action(kb,"save"))
+    assert "Восстановлено привязок — 2" in title and "Добавлено ключей — 1" in title and "Пропущено — 3" in title,title
+    replacement=int(next(k for k in kb if k.startswith("admin_save:")).split(":")[1])
+    step(987,f"admin_select:{replacement}:7")
+    assert "остались без изменений" in step(988,f"admin_save:{replacement}")[0]
+    assert "Уже привязано — 3" in step(986,f"admin_sync:reload:{replacement}")[0]
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT id,server_id,tariff_id,sub_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(kid,replacement,tid,"changed-sub")
+        assert db.execute("SELECT sub_id,traffic_used FROM vpn_keys WHERE id=?",(web_key,)).fetchone()==("web-sub",70)
+        assert db.execute("SELECT sub_id,max_ips_override,traffic_used,traffic_limit,first_use_duration_ms FROM vpn_keys WHERE user_id=?",(other_uid,)).fetchall()==[("fresh",3,22,1000,3600000)]
+        assert not db.execute("SELECT 1 FROM vpn_keys WHERE user_id=?",(duplicate_uid,)).fetchone()
+        assert db.execute("SELECT count(*) FROM users").fetchone()==(user_count+3,)
+        assert not db.execute("SELECT 1 FROM users WHERE telegram_id=909999").fetchone()
+        assert not db.execute("SELECT 1 FROM rust_detached_keys WHERE key_id IN (?,?)",(kid,web_key)).fetchone()
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    print("Offline server deletion and automatic key import for known accounts only passed")
     print("Server removal after key transfer, protected bindings, panel address change, active and disabled trial deletion passed")
     print("Step-by-step server setup, validation, back, retry, authentication, groups and inbound selection passed")
 

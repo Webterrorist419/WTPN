@@ -36,7 +36,7 @@ pub(crate) async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> 
         for mut item in std::mem::take(items) {
             let email = s(&item["email"]).to_string();
             require(!email.is_empty(), BAD)?;
-            let compact = json!({"email":email,"subId":item["subId"],"enable":item["enable"],"expiryTime":item["expiryTime"],"totalGB":item["totalGB"],
+            let compact = json!({"email":email,"tgId":item["tgId"],"subId":item["subId"],"enable":item["enable"],"expiryTime":item["expiryTime"],"totalGB":item["totalGB"],
                 "limitIp":item["limitIp"],"limitHwid":item["limitHwid"],"inboundIds":item["inboundIds"],"traffic":item["traffic"].take()});
             require(list.insert(email, compact).is_none(), BAD)?;
         }
@@ -184,6 +184,7 @@ fn changes(
 
 fn unused(c: &Connection, email: &str, sub: &str) -> Result<bool> {
     Ok(!email.is_empty() && !sub.is_empty() && managed(email) && one(c,"SELECT 1 AS used FROM vpn_keys WHERE panel_email=?1 OR sub_id=?2
+        UNION ALL SELECT 1 FROM rust_detached_keys WHERE panel_email=?1 OR sub_id=?2
         UNION ALL SELECT 1 FROM account_operations WHERE result_json IS NULL AND (instr(request_json,?1)>0 OR instr(request_json,?2)>0)
         UNION ALL SELECT 1 FROM panel_identity_renames WHERE state!='done' LIMIT 1",params![email,sub])?.is_null())
 }
@@ -305,18 +306,21 @@ async fn remove_server(
         return Ok(reply(stale, "admin_servers"));
     }
     let expected = prev["remove"].clone();
-    let (srv, count, busy, removed) = db::run(&app.db, move |c| {
+    let (srv, revision, count, busy, removed) = db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         let srv = one(&tx, "SELECT * FROM servers WHERE id=?", [sid])?;
-        let count: i64 = tx.query_row(
-            "SELECT count(*) FROM vpn_keys WHERE server_id=?",
-            [sid],
-            |r| r.get(0),
-        )?;
-        let busy = server_busy(&tx, sid)?;
-        let remove =
-            confirm && !srv.is_null() && expected == digest(srv.to_string()) && count == 0 && !busy;
+        let keys=rows(&tx,"SELECT id,user_id,panel_email,sub_id FROM vpn_keys WHERE server_id=? ORDER BY id",[sid])?;
+        let count=keys.len();
+        let revision=digest(serde_json::to_vec(&(&srv,&keys))?);
+        let busy = server_busy(&tx, sid)? || !one(&tx,
+            "SELECT 1 FROM vpn_keys k JOIN users u ON u.id=k.user_id WHERE k.server_id=? AND (
+                u.deletion_pending=1 OR EXISTS(SELECT 1 FROM account_operations a WHERE a.user_id=k.user_id
+                    AND a.kind LIKE 'key.%' AND a.result_json IS NULL AND json_extract(a.request_json,'$.inputs.key_id')=k.id)
+                OR EXISTS(SELECT 1 FROM rust_key_sync s WHERE s.key_id=k.id AND s.reset_stage='admin-remove')
+            ) LIMIT 1",[sid])?.is_null();
+        let remove = confirm && !srv.is_null() && expected == revision && !busy;
         if remove {
+            server_keys::detach(&tx,sid,count)?;
             tx.execute(
                 "DELETE FROM panel_identity_renames WHERE server_id=? AND state='done'",
                 [sid],
@@ -327,7 +331,7 @@ async fn remove_server(
             )?;
             tx.commit()?;
         }
-        Ok((srv, count, busy, remove))
+        Ok((srv, revision, count, busy, remove))
     })
     .await?;
     if srv.is_null() {
@@ -336,21 +340,15 @@ async fn remove_server(
     let name = html(s(&srv["name"]));
     if removed {
         return Ok(reply(
-            &format!("✅ Сервер «{name}» удалён из бота. Панель 3x-ui и её клиенты сохранены."),
+            &format!(
+                "✅ Сервер «{name}» удалён из бота. Отвязано ключей — {count}. Подписки и платежи сохранены. Клиенты на старой панели 3x-ui не удалены."
+            ),
             "admin_servers",
         ));
     }
     if busy {
         return Ok(reply(
             "На сервере есть незавершённые операции с ключами. Дождитесь их завершения и повторите удаление.",
-            &card,
-        ));
-    }
-    if count > 0 {
-        return Ok(reply(
-            &format!(
-                "К серверу «{name}» привязано ключей — {count}. Сначала перенесите их на другой сервер или удалите ненужные ключи. Чтобы остановить выдачу новых ключей, отключите сервер в его карточке."
-            ),
             &card,
         ));
     }
@@ -361,11 +359,18 @@ async fn remove_server(
     remember(
         app,
         chat,
-        json!({"remove":digest(srv.to_string()),"sid":sid,"proof":proof}),
+        json!({"remove":revision,"sid":sid,"proof":proof}),
     )
     .await;
+    let warning = if count > 0 {
+        format!(
+            "\nПривязано ключей — {count}. Бот автоматически отвяжет их и сохранит подписки и платежи. До подключения другого сервера ссылки в боте будут недоступны.\n⚠️ Клиенты в 3x-ui останутся. Старые ссылки могут продолжать работать."
+        )
+    } else {
+        "\nПанель 3x-ui и её клиенты сохранятся.".to_owned()
+    };
     Ok(page(
-        &format!("Удалить сервер «{name}» из бота?\nПанель 3x-ui и её клиенты сохранятся."),
+        &format!("Удалить сервер «{name}» из бота?{warning}"),
         vec![
             vec![btn(
                 "🗑 Да, удалить сервер",
@@ -385,6 +390,7 @@ pub async fn handle(app: &App, chat: i64, args: &[&str], prev: &Value) -> Result
     let mut kb = vec![];
     let mut back = format!("admin_server:{sid}");
     let title = match op {
+        "reload" => server_keys::load(app, sid).await,
         "menu" => {
             for (label, action) in [
                 ("Статус нод", "nodes"),
@@ -392,7 +398,7 @@ pub async fn handle(app: &App, chat: i64, args: &[&str], prev: &Value) -> Result
                 ("Из панели в бот", "pull"),
                 ("Лишние клиенты панели", "orphan"),
                 ("Отсутствующие клиенты", "missing"),
-                ("Удалить неиспользуемый сервер", "remove"),
+                ("Удалить сервер", "remove"),
             ] {
                 kb.push(vec![btn(label, &format!("admin_sync:{action}:{sid}"))]);
             }

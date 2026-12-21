@@ -37,6 +37,7 @@ mod provider;
 mod publication;
 mod removal;
 mod rewards;
+mod server_keys;
 mod settlement;
 mod subscriptions;
 mod support;

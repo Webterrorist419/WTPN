@@ -20,7 +20,7 @@ fn terms(text: &str) -> Result<Value> {
         json!({"name":"Индивидуальный","traffic_limit_gb":f[0],"duration_days":f[1],"max_ips":f[2],"system_type":"admin_custom"}),
     )
 }
-fn custom(c: &Connection, gid: i64) -> Result<i64> {
+pub(crate) fn custom(c: &Connection, gid: i64) -> Result<i64> {
     require(
         !one(c, "SELECT id FROM tariff_groups WHERE id=?", [gid])?.is_null(),
         BAD,

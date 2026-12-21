@@ -310,7 +310,8 @@ pub async fn mutate(
         let (email, sub) = (s(&request["email"]), s(&request["sub"]));
         if key["sub_id"] != sub {
             require(key["sub_id"] == request["old_sub"], "idempotency_conflict")?;
-            if action == "replace" && n(&key["traffic_limit"]) > 0 {
+            if n(&key["traffic_limit"]) > 0 && (action == "replace" || n(&key["traffic_used"]) > 0)
+            {
                 let remaining = n(&key["traffic_limit"]) - n(&key["traffic_used"]);
                 require(remaining > 0, "action_unavailable")?;
                 key["traffic_limit_override"] = json!(remaining);

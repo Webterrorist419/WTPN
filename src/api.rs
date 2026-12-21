@@ -422,7 +422,13 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     let expiry = n(&k["panel_term_expiry_ms"]);
     let expired = k["deadline"].as_i64().is_some_and(|x| x <= now());
     let state = if delayed {
-        if !configured {
+        if !configured && (expired || (expiry > 0 && expiry <= now() * 1000)) {
+            "expired"
+        } else if !configured && k["panel_term_enabled"] == 0 {
+            "disabled"
+        } else if !configured && expiry > 0 {
+            "unconfigured"
+        } else if !configured {
             "awaiting_first_use"
         } else if n(&k["panel_term_checked_at"]) < now() - 360
             || expiry == 0

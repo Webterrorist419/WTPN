@@ -263,6 +263,14 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         "CREATE TABLE IF NOT EXISTS rust_traffic_offsets (
         key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
         sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0));
+        CREATE TABLE IF NOT EXISTS rust_detached_keys(
+            key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
+            panel_email TEXT NOT NULL, sub_id TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS rust_detached_email ON rust_detached_keys(lower(panel_email));
+        CREATE INDEX IF NOT EXISTS rust_detached_sub ON rust_detached_keys(sub_id);
+        CREATE TRIGGER IF NOT EXISTS rust_key_reattached AFTER UPDATE OF server_id ON vpn_keys
+            WHEN NEW.server_id IS NOT NULL
+            BEGIN DELETE FROM rust_detached_keys WHERE key_id=NEW.id; END;
         CREATE TEMP TABLE IF NOT EXISTS rust_providers(id TEXT PRIMARY KEY,label TEXT NOT NULL,currency TEXT NOT NULL,topup INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS rust_notices(
             id TEXT PRIMARY KEY,recipient INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
