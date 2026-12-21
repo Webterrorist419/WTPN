@@ -400,7 +400,7 @@ pub fn dashboard(c: &Connection) -> Result<Value> {
             ],
             vec![btn("⚙️ Настройки бесплатной подписки", "admin_free")],
             vec![
-                btn("📢 Рассылки", "admin_email:campaigns"),
+                btn("📧 Почта и рассылки", "admin_email:campaigns"),
                 btn("⚙️ Настройки", "admin_bot_settings"),
             ],
             vec![

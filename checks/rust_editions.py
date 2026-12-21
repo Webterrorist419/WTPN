@@ -264,6 +264,55 @@ def telegram(root,authenticated):
             text,buttons=screen(24,17,"free")
             assert "FREE WTPN" in text and "renew:1" not in buttons and "replace:1" in buttons, (text,buttons)
             print("Telegram FREE, old callbacks, donation sync, Telegram linking and shared key passed")
+            assert "admin_email:campaigns" in screen(25,1,"/admin")[1]
+            assert "admin_email:edit:test" in screen(26,1,"admin_email:campaigns")[1]
+            assert "не настроен" in screen(27,1,"admin_email:edit:test")[0]
+            # Test a rejected connection without contacting any external SMTP service.
+            with sqlite3.connect(dbfile) as db:
+                opts=dict(enabled=False,host="127.0.0.1",port=1,tls="tls",timeout=1,rate=600)
+                opts["from"]="qa@example.test"
+                db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('mail_options',?)",(json.dumps(opts),))
+            assert "Шаг 1" in screen(28,1,"admin_email:new:email")[0]
+            assert "Шаг 2" in message(29,"QA subject")["text"]
+            view=message(30,"QA content")
+            assert "Предпросмотр" in view["text"] and "QA content" in view["text"]
+            screen(31,1,"admin_email:edit:test:draft")
+            assert "один адрес" in message(32,"bad email")["text"]
+            first=message(33,"admin@example.test")["text"]
+            second=outgoing.get(timeout=10)[1]["text"]
+            assert "Отправляю только" in first+second and "не подтверждена" in first+second
+            assert not browser.call("bootstrap")["auth"]["email_login_available"]
+            assert any(k.startswith("admin_email:again:draft:") for k in screen(34,1,"admin_email:edit:test:draft")[1])
+            with sqlite3.connect(dbfile) as db:
+                assert db.execute("SELECT COUNT(*) FROM mail_runs").fetchone()==(1,)
+            screen(35,1,"admin_email:on:draft")
+            screen(36,1,"admin_email:edit:name")
+            message(37,"QA")
+            assert browser.call("bootstrap")["auth"]["email_login_available"]
+            screen(38,1,"admin_email:edit:starts:draft")
+            message(39,"2099-12-01 10:00")
+            _,actions=screen(40,1,"admin_email:draft")
+            review=next(k for k in actions if k.startswith("admin_email:review:"))
+            title,actions=screen(41,1,review)
+            assert "Подтвердите" in title
+            with sqlite3.connect(dbfile) as db:
+                assert db.execute("SELECT COUNT(*) FROM mail_runs").fetchone()==(1,)
+            confirm=next(k for k in actions if k.startswith("admin_email:send:"))
+            assert "admin_email:pause:2" in screen(42,1,confirm)[1]
+            assert "admin_email:resume:2" in screen(43,1,"admin_email:pause:2")[1]
+            screen(44,1,"admin_email:cancel:2")
+        # A local SMTP fixture accepts only the requested test while ordinary mail is disabled.
+        with sqlite3.connect(dbfile) as db:
+            opts.update(enabled=False,tls="mock",port=smtp.server_address[1])
+            db.execute("UPDATE settings SET value=? WHERE key='mail_options'",(json.dumps(opts),))
+            db.execute("INSERT INTO mail_queue(email,kind,payload,unique_ref) VALUES(?,'test',?,'test:offline')",
+                       ("admin@example.test",json.dumps(dict(subject="Test",body="QA example",test_admin=1))))
+            pending=db.execute("INSERT INTO mail_queue(email,kind) VALUES('other@example.test','changed')").lastrowid
+        with process(root), sqlite3.connect(dbfile) as db:
+            wait(lambda:db.execute("SELECT state FROM mail_queue WHERE unique_ref='test:offline'").fetchone()==("accepted",))
+            assert db.execute("SELECT state FROM mail_queue WHERE id=?",(pending,)).fetchone()==("pending",)
+            assert "принял тестовое письмо" in outgoing.get(timeout=10)[1]["text"]
+            print("Guided draft, confirmation, SMTP test while paused, errors and receipts passed")
 
 
 if __name__=="__main__":

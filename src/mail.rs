@@ -850,13 +850,11 @@ fn due(c: &Connection) -> Result<()> {
 fn claim(c: &mut Connection, app: &App) -> Result<Option<(Value, Value, Value)>> {
     let tx = c.transaction()?;
     let cfg = options(&tx, &app.cfg)?;
-    if !enabled(&tx, &app.cfg)? {
-        return Ok(None);
-    }
+    let active = enabled(&tx, &app.cfg)?;
     let mut job = one(
         &tx,
-        "SELECT q.*,r.material,r.topic FROM mail_queue q LEFT JOIN mail_runs r ON r.id=q.campaign WHERE q.state='pending' AND q.due<=unixepoch() AND (q.campaign IS NULL OR (r.state='running' AND r.starts<=unixepoch())) ORDER BY q.priority,q.id LIMIT 1",
-        [],
+        "SELECT q.*,r.material,r.topic FROM mail_queue q LEFT JOIN mail_runs r ON r.id=q.campaign WHERE q.state='pending' AND (?1 OR (q.kind='test' AND q.unique_ref LIKE 'test:%')) AND q.due<=unixepoch() AND (q.campaign IS NULL OR (r.state='running' AND r.starts<=unixepoch())) ORDER BY q.priority,q.id LIMIT 1",
+        [active],
     )?;
     if job.is_null() {
         return Ok(None);
@@ -977,9 +975,56 @@ async fn deliver(app: &App, cfg: &Value, job: &Value, tpl: &Value) -> Result<&'s
     let msg = letter(cfg, s(&job["recipient"]), tpl)?;
     Ok(match transport(&app.cfg, cfg)?.send(msg).await {
         Ok(_) => "accepted",
+        Err(e) if job["kind"] == "test" => return Err(e.into()),
         Err(e) if e.is_transient() || e.is_timeout() => "pending",
         Err(_) => "failed",
     })
+}
+fn test_result(job: &Value, tpl: &Value, delivery: &Result<&str>) -> Value {
+    let addr = html(s(&job["recipient"]));
+    let mut kb = vec![];
+    let message = if matches!(delivery, Ok("accepted")) {
+        format!(
+            "✅ Почтовый сервер принял тестовое письмо для <b>{addr}</b>.\nПроверьте «Входящие» и «Спам»."
+        )
+    } else {
+        let error = delivery
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<lettre::transport::smtp::Error>());
+        let reason = match error
+            .and_then(|e| e.status())
+            .map(|code| code.to_string())
+            .as_deref()
+        {
+            Some("535" | "534" | "530") => "Проверьте логин и пароль приложения.",
+            Some("550" | "551" | "553" | "554") => {
+                "Сервер отклонил письмо. Проверьте адрес получателя и разрешённый адрес отправителя."
+            }
+            _ if error.is_some_and(|e| e.is_timeout()) => {
+                "Сервер не ответил вовремя. Проверьте порт и доступ к SMTP."
+            }
+            _ if error.is_some_and(|e| e.is_transient()) => {
+                "Временный отказ SMTP. Попробуйте позже."
+            }
+            _ => "Проверьте сервер, порт, шифрование и пароль приложения в настройках SMTP.",
+        };
+        kb.push(button("⚙️ Настроить SMTP", "config"));
+        format!("❌ Отправка на <b>{addr}</b> не подтверждена.\n{reason}")
+    };
+    kb.push(button(
+        if tpl["draft_test"] == true {
+            "⬅️ К письму"
+        } else {
+            "⬅️ К почте"
+        },
+        if tpl["draft_test"] == true {
+            "draft"
+        } else {
+            "campaigns"
+        },
+    ));
+    page(&message, kb)
 }
 pub async fn worker(app: App) {
     // An interrupted SMTP DATA acknowledgement is ambiguous. Never replay it blindly.
@@ -999,7 +1044,26 @@ pub async fn worker(app: App) {
         }
         let state = app.clone();
         if let Ok(Some((cfg, job, tpl))) = db::run(&app.db, move |c| claim(c, &state)).await {
-            let mut status = deliver(&app, &cfg, &job, &tpl).await.unwrap_or("failed");
+            let delivery = deliver(&app, &cfg, &job, &tpl).await;
+            if job["kind"] == "test" {
+                let chat = n(&tpl["test_admin"]);
+                if chat > 0
+                    && app.admins().contains(&chat)
+                    && (!std::env::args().any(|a| a == "--offline")
+                        || app
+                            .cfg
+                            .telegram_api
+                            .iter()
+                            .all(|url| url.starts_with("http://127.0.0.1:")))
+                {
+                    let view = test_result(&job, &tpl, &delivery);
+                    let sender = app.clone();
+                    tokio::spawn(async move {
+                        let _ = telegram::deliver(&sender, chat, 0, view).await;
+                    });
+                }
+            }
+            let mut status = delivery.unwrap_or("failed");
             if status == "pending" && n(&job["attempts"]) >= n(&cfg["retries"]) {
                 status = "failed"
             }
@@ -1165,6 +1229,203 @@ fn launch(c: &Connection, d: &Value, amount: usize) -> Result<i64> {
 fn button(label: &str, cmd: &str) -> Vec<Value> {
     vec![btn(label, &format!("admin_email:{cmd}"))]
 }
+fn ready(v: &Value) -> bool {
+    !s(&v["host"]).is_empty() && s(&v["from"]).parse::<Mailbox>().is_ok()
+}
+fn prompt(text: &str, field: &str, back: &str) -> Value {
+    let mut out = page(text, vec![button("⬅️ Назад", back)]);
+    out["_next"] = json!(format!("admin_email:save:{field}"));
+    out
+}
+fn status_label(state: &str) -> &str {
+    match state {
+        "running" => "В работе",
+        "pending" => "Ожидает",
+        "paused" => "На паузе",
+        "failed" => "Ошибка",
+        "accepted" => "Принято",
+        "unknown" => "Нет подтверждения",
+        "completed" => "Завершена",
+        "sending" => "Отправляется",
+        "cancelled" => "Отменена",
+        "skipped" => "Пропущено",
+        _ => state,
+    }
+}
+fn test_address(c: &Connection, chat: i64) -> Result<String> {
+    let saved = setting(c, &format!("mail_test_address_{chat}"))?;
+    if !saved.is_empty() {
+        return Ok(saved);
+    }
+    let contact = one(
+        c,
+        "SELECT e.email FROM users u JOIN contact e ON e.user_id=u.id WHERE u.telegram_id=? AND e.verified_at IS NOT NULL AND u.merged_into_user_id IS NULL AND u.deletion_pending=0",
+        [chat],
+    )?;
+    Ok(s(&contact["email"]).to_string())
+}
+fn test_prompt(c: &Connection, chat: i64, draft: bool) -> Result<Value> {
+    let back = if draft { "draft" } else { "campaigns" };
+    let field = if draft { "test:draft" } else { "test" };
+    let saved = test_address(c, chat)?;
+    let mut out = prompt(
+        "📨 <b>Тестовое письмо</b>\n\nПришлите свой email одним сообщением. Письмо получит только этот адрес.",
+        field,
+        back,
+    );
+    if !saved.is_empty() {
+        out["text"] = json!(
+            "📨 <b>Тестовое письмо</b>\n\nНажмите на адрес ниже или пришлите другой email. Письмо получит только выбранный адрес."
+        );
+        out["reply_markup"]["inline_keyboard"] = json!([
+            button(
+                &format!("📨 Отправить на {saved}"),
+                &format!("again:{back}:{}", &digest(&saved)[..12])
+            ),
+            button("⬅️ Назад", back)
+        ]);
+    }
+    Ok(out)
+}
+fn missing_smtp() -> Value {
+    page(
+        "📧 Почтовый сервер ещё не настроен.\n\nУкажите сервер SMTP и адрес отправителя. Можно также открыть пункт 14 установщика на сервере.",
+        vec![
+            button("⚙️ Настроить SMTP", "config"),
+            button("⬅️ К почте", "campaigns"),
+        ],
+    )
+}
+fn send_test(
+    c: &Connection,
+    cfg: &Value,
+    chat: i64,
+    to: &str,
+    draft: Option<&Value>,
+) -> Result<Value> {
+    if !ready(cfg) {
+        return Ok(missing_smtp());
+    }
+    let Ok(addr) = address(to) else {
+        let mut out = test_prompt(c, chat, draft.is_some())?;
+        out["text"] =
+            json!("Не получилось прочитать email. Пришлите один адрес, например name@example.org.");
+        return Ok(out);
+    };
+    let mut material = if let Some(d) = draft {
+        if s(&d["subject"]).is_empty() || s(&d["body"]).is_empty() {
+            return Ok(page(
+                "Сначала укажите тему и текст.",
+                vec![button("⬅️ К письму", "draft")],
+            ));
+        }
+        d.clone()
+    } else {
+        json!({"subject":"Проверка почты WTPN","title":"Почта работает","body":"Это тестовое письмо из вашего бота WTPN."})
+    };
+    material["test_admin"] = json!(chat);
+    material["draft_test"] = json!(draft.is_some());
+    let last = format!("mail_test_time_{chat}");
+    if setting(c, &last)?.parse::<i64>().unwrap_or_default() > now() - 3 {
+        return Ok(page(
+            "Подождите несколько секунд перед повторным тестом.",
+            vec![button(
+                "⬅️ Назад",
+                if draft.is_some() {
+                    "draft"
+                } else {
+                    "campaigns"
+                },
+            )],
+        ));
+    }
+    set(c, &last, &now().to_string())?;
+    set(c, &format!("mail_test_address_{chat}"), &addr)?;
+    c.execute(
+        "INSERT INTO mail_queue(email,kind,payload,unique_ref) VALUES(?,'test',?,?)",
+        params![addr, material.to_string(), format!("test:{}", token(16))],
+    )?;
+    let mut kb = vec![];
+    if draft.is_some() {
+        kb.push(button("⬅️ К письму", "draft"))
+    }
+    if cfg["enabled"] != true {
+        kb.push(button("🟢 Включить почту", "on"))
+    }
+    kb.push(button("⬅️ К почте", "campaigns"));
+    Ok(page(
+        &format!(
+            "📨 Отправляю только на <b>{}</b>.\nРезультат придёт сюда отдельным сообщением.{}",
+            html(&addr),
+            if cfg["enabled"] != true {
+                "\nОстальная почта выключена."
+            } else {
+                ""
+            }
+        ),
+        kb,
+    ))
+}
+fn input_help(field: &str) -> (&'static str, &'static str) {
+    match field {
+        "subject:draft" => ("✏️ Пришлите тему письма одной строкой.", "draft"),
+        "body:draft" => (
+            "📝 Пришлите текст письма одним сообщением до 1800 символов.",
+            "draft",
+        ),
+        "starts:draft" => (
+            "🕘 Пришлите дату и время UTC в формате 2027-01-30 12:00.",
+            "draft",
+        ),
+        "filter:draft" => (
+            "Пришлите ID, код языка или две даты в формате YYYY-MM-DD YYYY-MM-DD.",
+            "audience",
+        ),
+        "language" | "language_draft:draft" => (
+            "Пришлите код языка, например ru или en.",
+            if field == "language" {
+                "templates"
+            } else {
+                "advanced"
+            },
+        ),
+        "links:draft" => (
+            "Пришлите кнопки по одной на строке, например Открыть | https://example.org",
+            "advanced",
+        ),
+        "password" => (
+            "Пришлите пароль приложения. Бот попытается удалить сообщение. Для ввода без Telegram используйте пункт 14 установщика.",
+            "config",
+        ),
+        "host" => (
+            "Пришлите адрес SMTP-сервера, например smtp.example.org.",
+            "config",
+        ),
+        "from" => (
+            "Пришлите email отправителя, например mail@example.org.",
+            "config",
+        ),
+        "username" => (
+            "Пришлите логин SMTP. Обычно это полный email отправителя.",
+            "config",
+        ),
+        "port" => (
+            "Пришлите номер порта SMTP. Обычно 465 для TLS или 587 для STARTTLS.",
+            "config",
+        ),
+        "tls" => ("Пришлите TLS или STARTTLS.", "config"),
+        _ => (
+            "Пришлите новое значение. Дефис очищает необязательное поле.",
+            if field.ends_with(":draft") {
+                "advanced"
+            } else if field.contains(':') {
+                "templates"
+            } else {
+                "config"
+            },
+        ),
+    }
+}
 fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<Value> {
     let mut args = cmd.split(':').skip(1);
     let mut op = args.next().unwrap_or("");
@@ -1180,31 +1441,53 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
     if lang.is_empty() {
         lang = app.lang.clone();
     }
+    if op == "edit" && k == "test" {
+        return if ready(&cfg) {
+            test_prompt(c, chat, arg == "draft")
+        } else {
+            Ok(missing_smtp())
+        };
+    }
+    if op == "again" {
+        let saved = test_address(c, chat)?;
+        if saved.is_empty() || arg != &digest(&saved)[..12] {
+            return test_prompt(c, chat, k == "draft");
+        }
+        return send_test(c, &cfg, chat, &saved, (k == "draft").then_some(&d));
+    }
     if op == "save" {
+        if k == "test" {
+            return send_test(c, &cfg, chat, input, (arg == "draft").then_some(&d));
+        }
         if arg == "draft" {
             require(
                 !input.contains("%amount%") && !input.contains("%currency%"),
                 BAD,
             )?;
+            if matches!(k, "subject" | "body") {
+                require(
+                    !input.is_empty()
+                        && input != "-"
+                        && (k != "subject"
+                            || (!input.contains(['\n', '\r']) && input.chars().count() <= 120)),
+                    BAD,
+                )?;
+            }
         }
         if FIELDS.iter().any(|f| f.0 == k) && arg.is_empty() {
+            let previous = cfg[k].clone();
             field(&mut cfg, k, input, &app.cfg)?;
-            cfg["enabled"] = json!(false);
+            if matches!(k, "host" | "username")
+                && previous != cfg[k]
+                && !s(&cfg["username"]).is_empty()
+            {
+                cfg["enabled"] = json!(false);
+                title.push_str("🔒 Изменился сервер или логин. Введите пароль приложения заново и включите почту.\n\n");
+            } else {
+                title.push_str("✅ Сохранено\n")
+            }
             set(c, "mail_options", &cfg.to_string())?;
             op = "config";
-        } else if k == "test" {
-            let material = if arg == "draft" {
-                d.clone()
-            } else {
-                json!({"subject":"SMTP · WTPN","body":"SMTP OK"})
-            };
-            require(enabled(c, &app.cfg)?, "email_unavailable")?;
-            c.execute(
-                "INSERT INTO mail_queue(email,kind,payload) VALUES(?,'test',?)",
-                params![address(input)?, material.to_string()],
-            )?;
-            title.push_str("📨 Тест в очереди\n");
-            op = if arg == "draft" { "draft" } else { "" };
         } else if k == "language" {
             db::seed(input, false)?;
             lang = input.into();
@@ -1230,11 +1513,35 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
                             .and_utc()
                             .timestamp()
                     );
+                    require(n(&d[k]) > now(), BAD)?;
                 } else if k == "filter" {
+                    match s(&d["audience"]) {
+                        "lang" => {
+                            db::seed(input, false)?;
+                        }
+                        "dates" => {
+                            let (a, b) = input.split_once(' ').ok_or(Fault(BAD))?;
+                            require(
+                                chrono::NaiveDate::parse_from_str(a, "%Y-%m-%d")?
+                                    <= chrono::NaiveDate::parse_from_str(b, "%Y-%m-%d")?
+                                    && input.len() == 21,
+                                BAD,
+                            )?;
+                        }
+                        _ => require(input.parse::<i64>()? > 0, BAD)?,
+                    }
                     d[k] = json!(input);
                 } else {
                     require(PARTS.iter().any(|x| x.0 == k), BAD)?;
                     d[k] = json!(if input == "-" { "" } else { input });
+                }
+                if k == "subject" && s(&d["body"]).is_empty() {
+                    set(c, &draft, &d.to_string())?;
+                    return Ok(prompt(
+                        "📝 <b>Шаг 2 из 2</b>\n\nПришлите текст письма одним сообщением до 1800 символов. Затем покажу предпросмотр.",
+                        "body:draft",
+                        "draft",
+                    ));
                 }
                 op = "draft";
             } else {
@@ -1257,14 +1564,37 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
             }
         }
     }
-    if op == "enable" {
-        cfg["enabled"] = json!(cfg["enabled"] != true);
+    if op == "preset" {
+        require(matches!(k, "465" | "587"), BAD)?;
+        field(&mut cfg, "port", k, &app.cfg)?;
+        field(
+            &mut cfg,
+            "tls",
+            if k == "465" { "tls" } else { "starttls" },
+            &app.cfg,
+        )?;
+        set(c, "mail_options", &cfg.to_string())?;
+        op = "config";
+    }
+    if matches!(op, "on" | "off" | "enable") {
+        cfg["enabled"] = json!(op == "on" || op == "enable" && cfg["enabled"] != true);
+        if cfg["enabled"] == true && !ready(&cfg) {
+            return Ok(missing_smtp());
+        }
         if cfg["enabled"] == true {
             transport(&app.cfg, &cfg)?;
             s(&cfg["from"]).parse::<Mailbox>()?;
         }
         set(c, "mail_options", &cfg.to_string())?;
-        op = "";
+        op = if k == "draft" {
+            "draft"
+        } else if k == "config" {
+            "config"
+        } else if op == "on" && k.is_empty() {
+            "campaigns"
+        } else {
+            ""
+        };
     }
     if op == "toggle" {
         require(
@@ -1277,14 +1607,54 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
         set(c, &f, if setting(c, &f)? == "1" { "0" } else { "1" })?;
         op = "templates";
     }
-    if op == "new" {
+    if matches!(op, "new" | "replace") {
         require(matches!(k, "both" | "email"), BAD)?;
-        d = json!({"channel":k,"topic":"news","audience":"all","format":"text","language":lang});
+        if op == "new"
+            && d["channel"].is_string()
+            && (!s(&d["subject"]).is_empty() || !s(&d["body"]).is_empty())
+        {
+            return Ok(page(
+                "У вас есть черновик. Что с ним сделать?",
+                vec![
+                    button("📝 Продолжить черновик", "draft"),
+                    button("Создать новый вместо него", &format!("replace:{k}")),
+                    button("⬅️ Назад", "campaigns"),
+                ],
+            ));
+        }
+        d = json!({"channel":k,"topic":"news","audience":"all","format":"text","language":lang,"nonce":token(12)});
+        set(c, &draft, &d.to_string())?;
+        return Ok(prompt(
+            "✉️ <b>Шаг 1 из 2</b>\n\nПришлите тему письма одной строкой до 120 символов.\n\nПо умолчанию выбраны подписчики новостей. Получателей можно изменить перед отправкой.",
+            "subject:draft",
+            "campaigns",
+        ));
+    }
+    if op == "now" {
+        d["starts"] = json!(0);
         op = "draft";
     }
     if op == "aud" {
+        require(
+            AUD.iter()
+                .enumerate()
+                .any(|(i, f)| f.0 == k && (i < 11 || !app.cfg.free())),
+            BAD,
+        )?;
         d["audience"] = json!(k);
         d["filter"] = json!("");
+        let text = match k {
+            "server" => "Пришлите номер сервера.",
+            "tariff" => "Пришлите номер тарифа.",
+            "user" => "Пришлите внутренний ID пользователя.",
+            "lang" => "Пришлите код языка, например ru или en.",
+            "dates" => "Пришлите две даты, например 2026-01-01 2026-12-31.",
+            _ => "",
+        };
+        if !text.is_empty() {
+            set(c, &draft, &d.to_string())?;
+            return Ok(prompt(text, "filter:draft", "audience"));
+        }
         op = "draft";
     }
     if op == "topic" {
@@ -1292,20 +1662,51 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
         op = "draft";
     }
     match op {
-        "config" => {
-            title.push_str("📧 Настроить SMTP\nПосле редактирования включите отправку. Пароль безопаснее вводить через установщик.");
+        "config" | "details" => {
+            let advanced = op == "details";
+            title.push_str("⚙️ <b>Настройка SMTP</b>\nУкажите сервер, логин, пароль приложения и email отправителя. Для ввода пароля без Telegram используйте пункт 14 установщика.\n");
+            title.push_str(if cfg["enabled"] == true {
+                "🟢 Почта включена"
+            } else {
+                "🔴 Почта выключена"
+            });
+            if !advanced {
+                title.push_str(&format!(
+                    "\nПорт {} · {}",
+                    cfg["port"],
+                    s(&cfg["tls"]).to_uppercase()
+                ));
+                kb.push(vec![
+                    btn("465 · TLS", "admin_email:preset:465"),
+                    btn("587 · STARTTLS", "admin_email:preset:587"),
+                ]);
+            } else {
+                back = "admin_email:config";
+            }
             for (key, label) in FIELDS {
+                if advanced == matches!(*key, "host" | "username" | "password" | "from") {
+                    continue;
+                }
+                let value = if *key == "password" {
+                    "••••••".to_string()
+                } else if let Some(num) = cfg[*key].as_i64() {
+                    num.to_string()
+                } else {
+                    s(&cfg[*key]).to_string()
+                };
                 kb.push(button(
-                    &format!(
-                        "{label} · {}",
-                        if *key == "password" {
-                            "••••••".into()
-                        } else {
-                            cfg[*key].to_string()
-                        }
-                    ),
+                    &format!("{label} · {}", if value.is_empty() { "—" } else { &value }),
                     &format!("edit:{key}"),
                 ));
+            }
+            if !advanced {
+                kb.push(button("Дополнительные настройки", "details"));
+            }
+            if ready(&cfg) && !advanced {
+                kb.insert(0, button("📨 Отправить тест себе", "edit:test"));
+                if cfg["enabled"] != true {
+                    kb.insert(1, button("🟢 Включить почту", "on"))
+                }
             }
         }
         "templates" => {
@@ -1343,14 +1744,30 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
             back = "admin_email:templates";
         }
         "campaigns" => {
-            title = "📢 Рассылки".into();
-            kb.push(vec![btn("✈️ Telegram", "admin_broadcast")]);
-            kb.push(button("📧 Электронная почта", "new:email"));
-            kb.push(button("📢 Telegram + Email", "new:both"));
+            title = "📧 <b>Почта и рассылки</b>".into();
+            if !ready(&cfg) {
+                title.push_str("\n\nДля писем сначала настройте SMTP.");
+                kb.push(button("⚙️ Настроить SMTP", "config"));
+            } else if cfg["enabled"] != true {
+                title.push_str("\n\n🔴 Почта выключена. Тест себе доступен.");
+                kb.push(button("🟢 Включить почту", "on"));
+            } else {
+                title.push_str(&format!("\n🟢 Отправитель — {}", html(s(&cfg["from"]))));
+            }
+            kb.push(button("📨 Отправить тест себе", "edit:test"));
+            if d["channel"].is_string() {
+                kb.push(button("📝 Продолжить черновик", "draft"))
+            }
+            kb.push(button("✉️ Новая рассылка по почте", "new:email"));
+            kb.push(button("📢 Telegram + почта", "new:both"));
+            kb.push(vec![btn("✈️ Только Telegram", "admin_broadcast")]);
             kb.push(button("📋 История и очередь", "history"));
+            kb.push(button("⚙️ Настройки почты", ""));
+            back = "admin_panel";
         }
         "audience" => {
-            title = "Получатели с согласием на рассылку".into();
+            title =
+                "👥 Кто получит письмо?\nУчитывается согласие на выбранный тип рассылки.".into();
             for (i, (key, label)) in AUD.iter().enumerate() {
                 if i < 11 || !app.cfg.free() {
                     kb.push(button(label, &format!("aud:{key}")));
@@ -1358,61 +1775,160 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
             }
             back = "admin_email:draft";
         }
-        "draft" => {
+        "advanced" => {
+            title = "⚙️ Оформление письма\nВсе поля здесь необязательны.".into();
+            for (key, label) in PARTS {
+                if !matches!(key, "subject" | "body") {
+                    kb.push(button(label, &format!("edit:{key}:draft")));
+                }
+            }
+            kb.push(button(
+                &format!("🌐 Язык · {}", s(&d["language"])),
+                "edit:language_draft:draft",
+            ));
+            back = "admin_email:draft";
+        }
+        "draft" | "review" => {
+            if !d["channel"].is_string() {
+                return Ok(page(
+                    "Активных черновиков нет.",
+                    vec![
+                        button("✉️ Создать рассылку", "new:email"),
+                        button("⬅️ К почте", "campaigns"),
+                    ],
+                ));
+            }
             set(c, &draft, &d.to_string())?;
             let count = audience(c, &d)?.len();
             let fp = digest(d.to_string());
-            title.push_str(&format!(
-                "📧 {} · {} · {} · {} получателей\nЯзык {} · {} · {}\n<b>{}</b>\n{}\n{}\n{}\n{}",
-                s(&d["channel"]),
-                s(&d["audience"]),
-                html(s(&d["filter"])),
-                count,
-                html(s(&d["language"])),
-                s(&d["format"]),
-                if n(&d["starts"]) > 0 {
-                    chrono::DateTime::from_timestamp(n(&d["starts"]), 0)
-                        .unwrap()
-                        .to_rfc3339()
-                } else {
-                    "Сразу".into()
-                },
-                html(s(&d["subject"])),
-                html(s(&d["title"])),
-                html(s(&d["body"])),
-                html(s(&d["image"])),
-                html(s(&d["links"]))
-            ));
-            kb.push(button("👥 Аудитория", "audience"));
-            kb.push(button(
-                "Значение фильтра · ID, язык или две даты",
-                "edit:filter:draft",
-            ));
+            let channel = if d["channel"] == "both" {
+                "Telegram + почта"
+            } else {
+                "Почта"
+            };
+            let topic = if d["topic"] == "ads" {
+                "Реклама"
+            } else {
+                "Новости"
+            };
+            let group = AUD
+                .iter()
+                .find(|x| x.0 == s(&d["audience"]))
+                .map(|x| x.1)
+                .unwrap_or("Все");
+            let scheduled = n(&d["starts"]) > now();
+            let when = if scheduled {
+                chrono::DateTime::from_timestamp(n(&d["starts"]), 0)
+                    .ok_or(Fault(BAD))?
+                    .format("%d.%m.%Y %H:%M UTC")
+                    .to_string()
+            } else {
+                "Сразу".into()
+            };
+            let complete = !s(&d["subject"]).is_empty() && !s(&d["body"]).is_empty();
+            if op == "review"
+                && complete
+                && count > 0
+                && enabled(c, &app.cfg)?
+                && !app.origin.is_empty()
+                && arg == &fp[..16]
+                && k.parse::<usize>().ok() == Some(count)
+            {
+                return Ok(page(
+                    &format!(
+                        "📢 <b>Подтвердите рассылку</b>\n\n{}\n{channel} · {topic}\n👥 Получателей — {count}\n🕘 {when}",
+                        html(s(&d["subject"]))
+                    ),
+                    vec![
+                        button(
+                            if scheduled {
+                                "✅ Запланировать"
+                            } else {
+                                "✅ Отправить сейчас"
+                            },
+                            &format!("send:{count}:{}", &digest(format!("confirm:{fp}"))[..16]),
+                        ),
+                        button("⬅️ К письму", "draft"),
+                    ],
+                ));
+            }
+            if op == "review" {
+                title.push_str("Параметры изменились. Проверьте письмо ещё раз.\n\n")
+            }
+            title.push_str(&format!("✉️ <b>Предпросмотр</b> · {channel}\n👥 {group} {} · {topic} · {count} получателей\n🕘 {when}\n\n",html(s(&d["filter"]))));
+            for key in [
+                "subject",
+                "title",
+                "body",
+                "signature",
+                "image",
+                "button",
+                "url",
+                "links",
+            ] {
+                let value = s(&d[key]);
+                if !value.is_empty() {
+                    let shown = html(
+                        &value
+                            .chars()
+                            .take(if key == "body" { 1800 } else { 120 })
+                            .collect::<String>(),
+                    );
+                    if key == "subject" {
+                        title.push_str(&format!("<b>{shown}</b>\n\n"))
+                    } else {
+                        title.push_str(&shown);
+                        title.push('\n');
+                    }
+                }
+            }
+            if complete {
+                kb.push(button("📨 Отправить тест себе", "edit:test:draft"));
+            }
+            if !ready(&cfg) {
+                title.push_str("\nСначала настройте почтовый сервер.");
+                kb.push(button("⚙️ Настроить SMTP", "config"))
+            } else if cfg["enabled"] != true {
+                title.push_str("\nПочта выключена. Можно отправить тест себе.");
+                kb.push(button("🟢 Включить почту", "on:draft"))
+            } else if app.origin.is_empty() {
+                title.push_str("\nДля рассылки нужен сайт со ссылкой отписки. Настройте его в пункте 7 установщика.")
+            } else if count == 0 {
+                title.push_str("\nНет получателей с согласием на эту рассылку. Проверьте аудиторию. Тест себе доступен без подписчиков.")
+            } else if complete {
+                kb.push(button(
+                    &format!("📢 К отправке · {count}"),
+                    &format!("review:{count}:{}", &fp[..16]),
+                ))
+            }
+            if !complete {
+                title.push_str("\nДобавьте тему и текст письма.");
+            }
+            kb.push(vec![
+                btn("✏️ Тема", "admin_email:edit:subject:draft"),
+                btn("📝 Текст", "admin_email:edit:body:draft"),
+            ]);
+            kb.push(button("👥 Выбрать получателей", "audience"));
             kb.push(button(
                 if d["topic"] == "ads" {
-                    "Реклама"
+                    "Сменить на новости"
                 } else {
-                    "Новости"
+                    "Сменить на рекламу"
                 },
                 "topic",
             ));
-            for (key, label) in PARTS {
-                kb.push(button(label, &format!("edit:{key}:draft")));
+            kb.push(button(
+                if scheduled {
+                    "🕘 Изменить время"
+                } else {
+                    "🕘 Отложить отправку"
+                },
+                "edit:starts:draft",
+            ));
+            if scheduled {
+                kb.push(button("Снять расписание", "now"));
             }
-            kb.push(button("🌐 Язык письма", "edit:language_draft:draft"));
-            kb.push(button("🕘 Запланировать UTC", "edit:starts:draft"));
-            kb.push(button("📨 Тест", "edit:test:draft"));
-            if count > 0
-                && enabled(c, &app.cfg)?
-                && !app.origin.is_empty()
-                && !s(&d["body"]).is_empty()
-                && !s(&d["subject"]).is_empty()
-            {
-                kb.push(button(
-                    "✅ Подтвердить запуск",
-                    &format!("send:{count}:{}", &fp[..16]),
-                ));
-            }
+            kb.push(button("⚙️ Оформление и язык", "advanced"));
             back = "admin_email:campaigns";
         }
         "history" => {
@@ -1423,7 +1939,7 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
                 [],
             )? {
                 kb.push(button(
-                    &format!("№{} · {}", r["id"], s(&r["state"])),
+                    &format!("№{} · {}", r["id"], status_label(s(&r["state"]))),
                     &format!("run:{}", r["id"]),
                 ));
             }
@@ -1434,7 +1950,7 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
                 require(
                     enabled(c, &app.cfg)?
                         && !app.origin.is_empty()
-                        && arg == &digest(d.to_string())[..16],
+                        && arg == &digest(format!("confirm:{}", digest(d.to_string())))[..16],
                     BAD,
                 )?;
                 let run = launch(c, &d, k.parse()?)?;
@@ -1470,7 +1986,7 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
             let state = one(c, "SELECT state FROM mail_runs WHERE id=?", [id])?;
             title = format!(
                 "📧 №{id} · {}\nПолучателей — {}\nПринято SMTP — {}\nTelegram — {}\nОшибок или без подтверждения — {}\nОжидают — {}\nПрогресс — {}%",
-                s(&state["state"]),
+                status_label(s(&state["state"])),
                 r["users"],
                 r["smtp"],
                 r["tg"],
@@ -1478,13 +1994,14 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
                 r["waiting"],
                 100 - 100 * n(&r["waiting"]) / n(&r["total"]).max(1)
             );
-            for (a, l) in [
-                ("pause", "⏸ Пауза"),
-                ("resume", "▶️ Продолжить"),
-                ("cancel", "⛔ Отменить"),
-                ("run", "🔄 Обновить"),
-            ] {
-                kb.push(button(l, &format!("{a}:{id}")));
+            if n(&r["waiting"]) > 0 && matches!(s(&state["state"]), "running" | "paused") {
+                if state["state"] == "paused" {
+                    kb.push(button("▶️ Продолжить", &format!("resume:{id}")))
+                } else {
+                    kb.push(button("⏸ Пауза", &format!("pause:{id}")))
+                }
+                kb.push(button("⛔ Отменить", &format!("cancel:{id}")));
+                kb.push(button("🔄 Обновить", &format!("run:{id}")));
             }
             back = "admin_email:history";
         }
@@ -1495,7 +2012,11 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
                 "SELECT state,count(*) total FROM mail_queue WHERE channel='email' GROUP BY state",
                 [],
             )? {
-                title.push_str(&format!("{} · {}\n", s(&r["state"]), r["total"]));
+                title.push_str(&format!(
+                    "{} · {}\n",
+                    status_label(s(&r["state"])),
+                    r["total"]
+                ));
             }
         }
         _ => {
@@ -1515,35 +2036,36 @@ fn menu(c: &Connection, app: &App, chat: i64, cmd: &str, input: &str) -> Result<
             for (a, l) in [
                 ("config", "⚙️ Настроить SMTP"),
                 ("check", "🔄 Проверить подключение"),
-                ("enable", "Включить / отключить"),
-                ("edit:test", "📨 Тестовое письмо"),
+                if cfg["enabled"] == true {
+                    ("off", "🔴 Выключить почту")
+                } else {
+                    ("on", "🟢 Включить почту")
+                },
+                ("edit:test", "📨 Отправить тест себе"),
                 ("stats", "📊 Статистика"),
                 ("templates", "📧 Почтовые шаблоны"),
                 ("campaigns", "📢 Рассылки"),
             ] {
                 kb.push(button(l, a));
             }
-            back = "admin_bot_settings";
+            back = "admin_email:campaigns";
         }
     }
     kb.push(vec![btn("⬅️ Назад", back)]);
     Ok(page(&title, kb))
 }
 pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -> Result<Value> {
-    if let Some(field) = cmd.strip_prefix("admin_email:edit:") {
+    if let Some(field) = cmd.strip_prefix("admin_email:edit:")
+        && !matches!(field, "test" | "test:draft")
+    {
+        let (text, back) = input_help(field);
         telegram::remember(
             app,
             chat,
             json!({"next":format!("admin_email:save:{field}")}),
         )
         .await;
-        let text = match field {
-            "starts:draft" => "Введите дату и время UTC · 2027-01-30 12:00",
-            "filter:draft" => "ID, код языка или период YYYY-MM-DD YYYY-MM-DD",
-            "password" => "Отправьте пароль приложения или настройте его локально через установщик",
-            _ => "Введите новое значение. Дефис очищает необязательное поле.",
-        };
-        return Ok(page(text, vec![button("Назад", "")]));
+        return Ok(page(text, vec![button("⬅️ Назад", back)]));
     }
     if cmd == "admin_email:check" {
         let state = app.clone();
@@ -1575,13 +2097,30 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
     let state = app.clone();
     let cmd = cmd.to_string();
     let val = s(&msg["text"]).trim().to_string();
-    db::run(&app.db, move |c| {
+    let input = cmd.strip_prefix("admin_email:save:").map(str::to_string);
+    let mut out = db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         let out = menu(&tx, &state, chat, &cmd, &val)?;
         tx.commit()?;
         Ok(out)
     })
     .await
+    .or_else(|e| -> Result<Value> {
+        if let Some(field) = input {
+            let (hint, back) = input_help(&field);
+            Ok(prompt(
+                &format!("Не удалось сохранить. {hint}"),
+                &field,
+                back,
+            ))
+        } else {
+            Err(e)
+        }
+    })?;
+    if let Some(next) = out.as_object_mut().and_then(|o| o.remove("_next")) {
+        telegram::remember(app, chat, json!({"next":next})).await;
+    }
+    Ok(out)
 }
 
 #[test]

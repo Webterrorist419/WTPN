@@ -460,7 +460,7 @@ def run(executable, fixture):
             dashboard = outgoing.get(timeout=10)[1]["reply_markup"]["inline_keyboard"]
             assert [[b["callback_data"] for b in row] for row in dashboard] == [
                 ["admin_servers", "admin_payments"], ["admin_users", "admin_marketing"],
-                ["admin_bot_settings", "admin_modules"], ["cmd_back_main"]]
+                ["admin_bot_settings", "admin_modules"], ["admin_email:campaigns"], ["cmd_back_main"]]
             assert "admin_panel" in screen(746, 1, "admin_modules")[1]
             _, marketing = screen(747, 1, "admin_marketing")
             assert list(marketing) == ["admin_email:campaigns", "admin_broadcast", "admin_refs", "admin_codes:promo",

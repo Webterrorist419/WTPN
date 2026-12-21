@@ -537,6 +537,7 @@ async fn dispatch(
                 for (i,commands) in [["admin_servers","admin_payments"],["admin_users","admin_marketing"],["admin_bot_settings","admin_modules"]].into_iter().enumerate(){
                     buttons.push(commands.into_iter().enumerate().map(|(j,cmd)|btn(&tr(&format!("admin_misc.admin_main_menu_kb.{}",2*i+j+1)),cmd)).collect());
                 }
+                buttons.push(line("📧 Почта и рассылки","admin_email:campaigns"));
             },
             "admin_servers"=>{
                 title=tr("admin_misc.admin_main_menu_kb.1");
