@@ -258,6 +258,9 @@ async fn dispatch(
     if action == "admin_cleanup" {
         return removal::overview(app, arg).await;
     }
+    if matches!(action, "admin_confirmdel" | "admin_deletetariff") {
+        return catalog_admin::delete_tariff(app, chat, id, &args, &previous).await;
+    }
     if action == "admin_sync" {
         return panel_sync::handle(app, chat, &args, &previous).await;
     }
@@ -268,7 +271,22 @@ async fn dispatch(
         return module_jobs::dashboard(app, &args).await;
     }
     if action == "admin_cfg" {
-        return controls::handle(app, chat, &args, message, &previous).await;
+        let result = controls::handle(app, chat, &args, message, &previous).await;
+        if result.is_err()
+            && let ["admin_cfg", "check" | "sync", sid] = args.as_slice()
+        {
+            let sid = sid.parse::<i64>()?;
+            return Ok(menu(
+                app,
+                "Не удалось связаться с 3x-ui. Проверьте адрес панели, доступность сервера и данные входа.",
+                vec![line(
+                    "⚙️ Изменить подключение",
+                    &format!("admin_field:connection:{sid}"),
+                )],
+                &format!("admin_server:{sid}"),
+            ));
+        }
+        return result;
     }
     if action == "admin_k" {
         return admin_keys::handle(app, chat, &args, message, &previous).await;
@@ -318,10 +336,43 @@ async fn dispatch(
         return removal::dialog(app, chat, id, confirm, &previous).await;
     }
     if matches!(action, "admin_inbounds" | "admin_select" | "admin_save") {
-        return inbounds(app, chat, &args, &previous).await;
+        return match inbounds(app, chat, &args, &previous).await {
+            Ok(view) => Ok(view),
+            Err(error) => {
+                let reason = match error.downcast_ref::<Fault>() {
+                    Some(Fault("conflict")) => {
+                        "Список инбаундов изменился или время выбора истекло. Откройте список заново."
+                    }
+                    _ => {
+                        "Не удалось обновить инбаунды. Проверьте подключение к 3x-ui и права доступа к панели."
+                    }
+                };
+                Ok(menu(
+                    app,
+                    reason,
+                    vec![line("🔄 Открыть список", &format!("admin_inbounds:{id}"))],
+                    &format!("admin_server:{id}"),
+                ))
+            }
+        };
     }
     if matches!(action, "admin_addserver" | "admin_addsrv") {
-        return server_add::handle(app, chat, &args, message, previous).await;
+        return match server_add::handle(app, chat, &args, message, previous).await {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<Fault>(),
+                    Some(Fault("action_unavailable" | "conflict"))
+                ) =>
+            {
+                Ok(menu(
+                    app,
+                    "Форма устарела. Заново откройте нужный сервер или добавьте новый.",
+                    vec![],
+                    "admin_servers",
+                ))
+            }
+            result => result,
+        };
     }
     let prompt: Option<(String, String)> = match action {
         "admin_addgroup" => Some(("admin_newgroup".into(), "📂 Название группы".into())),
@@ -425,10 +476,9 @@ async fn dispatch(
                 if tx.execute("DELETE FROM server_groups WHERE server_id=? AND group_id=?",[id,g])?==0{tx.execute("INSERT INTO server_groups VALUES(?,?)",[id,g])?;}
                 tab="admin_server_groups";
             },
-            "admin_toggle_tariff"=>{tx.execute("UPDATE tariffs SET is_visible=1-is_visible WHERE id=? AND system_type IS NULL",[id])?;tab="admin_tariff";},
-            "admin_tariffname"=>{tx.execute("UPDATE tariffs SET name=? WHERE id=? AND system_type IS NULL",params![text,id])?;tab="admin_tariff";},
-            "admin_tariffprice"=>{let price=money(text)?;require(price>=0,"invalid_request")?;tx.execute("UPDATE tariffs SET price_minor=?,sale_currency=NULL,sale_price_minor=NULL WHERE id=? AND system_type IS NULL",[price,id])?;tab="admin_tariff";},
-            "admin_deletetariff"=>{require(one(&tx,"SELECT 1 FROM trial_offers WHERE tariff_id=? LIMIT 1",[id])?.is_null(),"action_unavailable")?;tx.execute("UPDATE tariffs SET is_active=0,is_visible=0,is_deleted=1 WHERE id=? AND system_type IS NULL",[id])?;tab="admin_tariffs";},
+            "admin_toggle_tariff"=>{tx.execute("UPDATE tariffs SET is_visible=1-is_visible WHERE id=? AND system_type IS NULL AND is_deleted=0",[id])?;tab="admin_tariff";},
+            "admin_tariffname"=>{tx.execute("UPDATE tariffs SET name=? WHERE id=? AND system_type IS NULL AND is_deleted=0",params![text,id])?;tab="admin_tariff";},
+            "admin_tariffprice"=>{let price=money(text)?;require(price>=0,"invalid_request")?;tx.execute("UPDATE tariffs SET price_minor=?,sale_currency=NULL,sale_price_minor=NULL WHERE id=? AND system_type IS NULL AND is_deleted=0",[price,id])?;tab="admin_tariff";},
             "admin_newuser"=>{let tid=text.parse::<i64>()?;require((1..1i64<<52).contains(&tid),"invalid_request")?;require(one(&tx,"SELECT id FROM users WHERE telegram_id=?",[tid])?.is_null(),"conflict")?;selected=db::user(&tx,&json!({"id":tid}),"")?;tab="admin_user";},
             "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE merged_into_user_id IS NULL AND (telegram_id=?1 OR username=?2 COLLATE NOCASE OR '#'||id=?1 OR account_name=?1 COLLATE NOCASE OR EXISTS(SELECT 1 FROM vpn_keys k WHERE k.user_id=users.id AND (k.panel_email=?1 OR k.sub_id=?1 OR k.custom_name=?1 COLLATE NOCASE))) LIMIT 1",[text,text.trim_start_matches('@')])?["id"]);tab="admin_user";},
             "admin_ban"=>{tab="admin_user";},
@@ -469,6 +519,7 @@ async fn dispatch(
             "admin_server"=>{
                 parent="admin_servers".into();
                 let r=one(&tx,"SELECT name,host,port,panel_version,selected_inbound_ids,is_active,max_users FROM servers WHERE id=?",[id])?;
+                if r.is_null(){return Ok(menu(app,"Сервер уже удалён.",vec![],"admin_servers"));}
                 title=format!("<b>{}</b> · {}:{}\n3x-ui {} · {}",html(&name(&r)),html(s(&r["host"])),r["port"],html(s(&r["panel_version"])),html(s(&r["selected_inbound_ids"])));
                 title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
                 buttons.push(line("Проверить подключение и версию",&format!("admin_cfg:check:{id}")));
@@ -478,6 +529,7 @@ async fn dispatch(
                 buttons.push(line("☑️ Инбаунды",&format!("admin_inbounds:{id}")));
                 buttons.push(line(&tr(if r["is_active"]==1{"admin_servers.server_view_kb.2"}else{"admin_servers.server_view_kb.3"}),&format!("admin_toggle_server:{id}")));
                 buttons.push(line(&tr("admin_servers.server_view_kb.4"),&format!("admin_server_groups:{id}")));
+                buttons.push(line(&tr("admin_servers.server_view_kb.5"),&format!("admin_sync:remove:{id}")));
             },
             "admin_server_groups"=>{
                 parent=format!("admin_server:{id}");
@@ -548,7 +600,8 @@ async fn dispatch(
             },
             "admin_tariff"=>{
                 parent="admin_tariffs".into();
-                let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[id])?;
+                let t=one(&tx,"SELECT * FROM tariffs WHERE id=? AND is_deleted=0 AND system_type IS NULL",[id])?;
+                if t.is_null(){return Ok(menu(app,"Тариф уже удалён или недоступен для изменения.",vec![],"admin_tariffs"));}
                 title=format!("{} · {}\n{} {} · {} GB · {} IP",html(&name(&t)),amount(n(&t["price_minor"])),t["duration_value"].as_i64().unwrap_or(n(&t["duration_days"])),s(&t["duration_unit"]),t["traffic_limit_gb"],t["max_ips"]);
                 title.push_str(&format!("\nГруппа #{} · {}\n{}",t["group_id"],if t["activation_mode"]=="first_use"{"С первого подключения"}else{"С момента покупки"},html(s(&t["description"]))));
                 for group in [[("Срок","term"),("Трафик","quota"),("Устройства","devices")],[("Описание","desc"),("Группа","groupid"),("Порядок","position")]]{
@@ -558,7 +611,6 @@ async fn dispatch(
                 buttons.push(line(&tr(if t["is_visible"]==1{"admin_tariffs.tariff_view_kb.2"}else{"admin_tariffs.tariff_view_kb.3"}),&format!("admin_toggle_tariff:{id}")));
                 buttons.push(line("🗑 Удалить тариф",&format!("admin_confirmdel:{id}")));
             },
-            "admin_confirmdel"=>{parent=format!("admin_tariff:{id}");title="Удалить тариф?".into();buttons.push(line("✅ Да, удалить",&format!("admin_deletetariff:{id}")));},
             "admin_users" if args.len()==1=>{
                 title=tr("admin_misc.admin_main_menu_kb.3");
                 let total:i64=tx.query_row("SELECT count(*) FROM users WHERE merged_into_user_id IS NULL",[],|r|r.get(0))?;

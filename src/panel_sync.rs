@@ -17,7 +17,7 @@ fn managed(email: &str) -> bool {
         && suffix.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> {
+pub(crate) async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> {
     let mut list = BTreeMap::new();
     for i in 1..=10000 {
         let mut data = panel
@@ -276,6 +276,106 @@ async fn commit(app: &App, panel: &Panel, job: &Value) -> Result<()> {
     Ok(())
 }
 
+// A replacement can still need the old server after vpn_keys has switched to the new one.
+pub(crate) fn server_busy(c: &Connection, sid: i64) -> Result<bool> {
+    Ok(!one(
+        c,
+        "SELECT 1 FROM server_capacity_reservations WHERE server_id=?1
+        UNION ALL SELECT 1 FROM panel_identity_renames WHERE server_id=?1 AND state!='done'
+        UNION ALL SELECT 1 FROM account_operations WHERE kind='key.replace' AND result_json IS NULL
+          AND json_extract(request_json,'$.old_server')=?1 LIMIT 1",
+        [sid],
+    )?
+    .is_null())
+}
+
+async fn remove_server(
+    app: &App,
+    chat: i64,
+    sid: i64,
+    args: &[&str],
+    prev: &Value,
+) -> Result<Value> {
+    let confirm = args[1] == "drop";
+    let card = format!("admin_server:{sid}");
+    let reply =
+        |text: &str, back: &str| page(text, vec![vec![btn("⬅️ Назад", back), telegram::home(app)]]);
+    let stale = "Подтверждение устарело или сервер изменился. Откройте карточку заново.";
+    if confirm && !(prev["sid"] == sid && args.get(3).is_some_and(|p| *p == prev["proof"])) {
+        return Ok(reply(stale, "admin_servers"));
+    }
+    let expected = prev["remove"].clone();
+    let (srv, count, busy, removed) = db::run(&app.db, move |c| {
+        let tx = c.transaction()?;
+        let srv = one(&tx, "SELECT * FROM servers WHERE id=?", [sid])?;
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM vpn_keys WHERE server_id=?",
+            [sid],
+            |r| r.get(0),
+        )?;
+        let busy = server_busy(&tx, sid)?;
+        let remove =
+            confirm && !srv.is_null() && expected == digest(srv.to_string()) && count == 0 && !busy;
+        if remove {
+            tx.execute(
+                "DELETE FROM panel_identity_renames WHERE server_id=? AND state='done'",
+                [sid],
+            )?;
+            require(
+                tx.execute("DELETE FROM servers WHERE id=?", [sid])? == 1,
+                STALE,
+            )?;
+            tx.commit()?;
+        }
+        Ok((srv, count, busy, remove))
+    })
+    .await?;
+    if srv.is_null() {
+        return Ok(reply("Сервер уже удалён.", "admin_servers"));
+    }
+    let name = html(s(&srv["name"]));
+    if removed {
+        return Ok(reply(
+            &format!("✅ Сервер «{name}» удалён из бота. Панель 3x-ui и её клиенты сохранены."),
+            "admin_servers",
+        ));
+    }
+    if busy {
+        return Ok(reply(
+            "На сервере есть незавершённые операции с ключами. Дождитесь их завершения и повторите удаление.",
+            &card,
+        ));
+    }
+    if count > 0 {
+        return Ok(reply(
+            &format!(
+                "К серверу «{name}» привязано ключей — {count}. Сначала перенесите их на другой сервер или удалите ненужные ключи. Чтобы остановить выдачу новых ключей, отключите сервер в его карточке."
+            ),
+            &card,
+        ));
+    }
+    if confirm {
+        return Ok(reply(stale, &card));
+    }
+    let proof = token(12);
+    remember(
+        app,
+        chat,
+        json!({"remove":digest(srv.to_string()),"sid":sid,"proof":proof}),
+    )
+    .await;
+    Ok(page(
+        &format!("Удалить сервер «{name}» из бота?\nПанель 3x-ui и её клиенты сохранятся."),
+        vec![
+            vec![btn(
+                "🗑 Да, удалить сервер",
+                &format!("admin_sync:drop:{sid}:{proof}"),
+            )],
+            vec![btn("Отмена", &card)],
+        ],
+    ))
+}
+
 pub async fn handle(app: &App, chat: i64, args: &[&str], prev: &Value) -> Result<Value> {
     let sid = args
         .get(2)
@@ -324,41 +424,7 @@ pub async fn handle(app: &App, chat: i64, args: &[&str], prev: &Value) -> Result
             }
             text
         }
-        "remove" => {
-            let v = panel::server(app, sid).await?;
-            let proof = token(12);
-            let name = html(s(&v["name"]));
-            remember(
-                app,
-                chat,
-                json!({"remove":digest(v.to_string()),"sid":sid,"proof":proof}),
-            )
-            .await;
-            kb.push(vec![btn(
-                "Удалить сервер из бота",
-                &format!("admin_sync:drop:{sid}:{proof}"),
-            )]);
-            format!(
-                "Удалить <b>{name}</b> из списка серверов? Клиенты 3x-ui сохранятся. Если есть подписки или резервы, удаление будет отменено."
-            )
-        }
-        "drop" => {
-            require(
-                prev["sid"] == sid && args.get(3).is_some_and(|x| *x == prev["proof"]),
-                STALE,
-            )?;
-            let expected = prev["remove"].clone();
-            db::run(&app.db,move|c|{
-                let tx=c.transaction()?;
-                require(digest(one(&tx,"SELECT * FROM servers WHERE id=?",[sid])?.to_string())==expected,STALE)?;
-                require(one(&tx,"SELECT 1 AS used FROM vpn_keys WHERE server_id=?1 UNION ALL SELECT 1 FROM server_capacity_reservations WHERE server_id=?1 LIMIT 1",[sid])?.is_null(),STALE)?;
-                tx.execute("DELETE FROM server_groups WHERE server_id=?",[sid])?;
-                require(tx.execute("DELETE FROM servers WHERE id=?",[sid])?==1,STALE)?;
-                tx.commit()?;Ok(())
-            }).await?;
-            back = "admin_servers".into();
-            "✅ Сервер удалён из бота".into()
-        }
+        "remove" | "drop" => return remove_server(app, chat, sid, args, prev).await,
         "pull" | "push" | "orphan" | "missing" => {
             let mut plan = preview(app, sid, op).await?;
             let list = plan["items"].as_array().unwrap();

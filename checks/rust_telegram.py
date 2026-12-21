@@ -39,6 +39,7 @@ class Telegram(BaseHTTPRequestHandler):
 
     def wizard_panel(self):
         path = self.path.split("?",1)[0].split("/",2)[-1]
+        path = path.removeprefix("new/")
         if path == "csrf-token":
             return self.panel("local-csrf")
         if path == "login":
@@ -54,11 +55,26 @@ class Telegram(BaseHTTPRequestHandler):
         if not authorized or not self.server.panel_ready:
             self.send_error(403)
             return
+        if path == "panel/api/clients/get/client1":
+            if self.server.old_removed:
+                return self.panel(None)
+            return self.panel({"email":"client1","subId":self.server.old_sub,"enable":True,"expiryTime":-3600000,"totalGB":0})
+        if path == "panel/api/clients/del/client1":
+            self.server.old_removed = True
+            return self.panel(True)
+        if path == "panel/api/clients/add":
+            self.server.new_record = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            return self.panel(True)
+        if path.startswith("panel/api/clients/get/"):
+            return self.panel(self.server.new_record)
+        if path == "panel/api/setting/all":
+            return self.panel({"subEnable":True,"subURI":"https://vpn.test/plain/",
+                               "subJsonEnable":True,"subJsonURI":"https://vpn.test/json/"})
         values = {
             "panel/api/server/status": {},
             "panel/api/server/getPanelUpdateInfo": {"currentVersion":self.server.panel_version},
             "panel/api/clients/onlines": ["client1", "client2"],
-            "panel/api/clients/list/paged": {"total":1,"items":[{"email":"client1","traffic":{"up":1,"down":1073741824}}]},
+            "panel/api/clients/list/paged": {"total":1,"items":[{"email":"client1","subId":"expected-sub","traffic":{"up":1,"down":1073741824}}]},
             "panel/api/inbounds/list": [{"id":7,"protocol":"vless","remark":"Office","enable":True,"port":443}],
         }
         self.panel(values.get(path,{}))
@@ -129,6 +145,9 @@ def server_setup_test(work,fixture):
     dbfile=Path(work,"data/vpn_bot.db")
     fixture.panel_ready=False
     fixture.logged_in=False
+    fixture.old_removed=False
+    fixture.old_sub="other-sub"
+    fixture.new_record=None
     def step(i,value,typed=False):
         if typed:
             incoming.put({"update_id":i,"message":{"message_id":i,"from":{"id":1},"chat":{"id":1,"type":"private"},"text":value}})
@@ -200,6 +219,98 @@ def server_setup_test(work,fixture):
     assert "сохранено" in step(935,action(keys,"save"))[0]
     with sqlite3.connect(dbfile) as db:
         assert db.execute("SELECT name,selected_inbound_ids FROM servers WHERE id=?",(sid,)).fetchone()==("QA Edited","[7]")
+    def confirm_for(value, prefix):
+        title, kb = step(940, value)
+        return title, next(k for k in kb if k.startswith(prefix))
+
+    def edit_panel(path):
+        _, keys = step(941, f"admin_field:connection:{sid}")
+        step(942, action(keys, "edit_token"))
+        step(943, "QA Edited", True)
+        step(944, host + path, True)
+        _, keys = step(945, "local-api-key", True)
+        return step(946, action(keys, "save"))[0]
+
+    remove = f"admin_sync:remove:{sid}"
+    assert "Удалить сервер" in step(947, f"admin_server:{sid}")[1][remove]
+    step(964, f"admin_field:capacity:{sid}")
+    assert "целое число" in step(965, "bad", True)[0]
+    assert "сохранены" in step(966, "9", True)[0]
+    step(967, f"admin_field:srvname:{sid}")
+    assert "сохранены" in step(968,"QA & Edited",True)[0]
+    fixture.panel_ready=False
+    assert "Не удалось связаться" in step(969, f"admin_cfg:check:{sid}")[0]
+    assert "Не удалось обновить" in step(970, f"admin_inbounds:{sid}")[0]
+    fixture.panel_ready=True
+    _, drop = confirm_for(remove, "admin_sync:drop:")
+    step(948, f"admin_server:{sid}")
+    assert "устарело" in step(949, drop)[0]
+    _, drop = confirm_for(remove, "admin_sync:drop:")
+    with sqlite3.connect(dbfile) as db:
+        uid = db.execute("SELECT id FROM users WHERE telegram_id=1").fetchone()[0]
+        db.execute("INSERT INTO server_capacity_reservations(server_id,user_id,token) VALUES(?,?,'hold')",(sid,uid))
+    assert "незавершённые" in step(950, drop)[0]
+    with sqlite3.connect(dbfile) as db:
+        db.execute("DELETE FROM server_capacity_reservations WHERE token='hold'")
+        db.execute("UPDATE servers SET web_base_path='token' WHERE id=?",(sid,))
+        tid = db.execute("INSERT INTO tariffs(name,duration_days) VALUES('Trial & QA',7)").lastrowid
+        kid = db.execute("INSERT INTO vpn_keys(user_id,server_id,panel_email,sub_id,tariff_id) VALUES(?,?,'client1','other-sub',?)",(uid,sid,tid)).lastrowid
+    with sqlite3.connect(dbfile) as db:
+        db.execute("UPDATE vpn_keys SET first_use_duration_ms=3600000,panel_term_expiry_ms=-3600000,panel_term_enabled=1,panel_term_checked_at=unixepoch() WHERE id=?", (kid,))
+    assert f"replace:{kid}" in step(971,f"key:{kid}")[1]
+    assert "нет доступных подключений" in step(972,f"recreate:{kid}:999999")[0]
+    assert "ключей — 1" in step(951,remove)[0]
+    assert "сохранено" in edit_panel("/token/")
+    assert "не совпадают" in edit_panel("/token/new/")
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT web_base_path FROM servers WHERE id=?",(sid,)).fetchone()==("/token/",)
+        db.execute("UPDATE vpn_keys SET sub_id='expected-sub' WHERE id=?",(kid,))
+    assert "сохранено" in edit_panel("/token/new/")
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT web_base_path,selected_inbound_ids FROM servers WHERE id=?",(sid,)).fetchone()==("/token/new/","[7]")
+    step(952,f"admin_settrial:{tid}")
+    ask = f"admin_confirmdel:{tid}"
+    assert ask in step(953,f"admin_tariff:{tid}")[1]
+    title, delete = confirm_for(ask,"admin_deletetariff:")
+    assert "Пробная выдача" in title and "Trial &amp; QA" in title
+    assert "устарело" in step(954,delete.replace(f":{tid}:",":1:"))[0]
+    _, delete = confirm_for(ask,"admin_deletetariff:")
+    assert "удалён" in step(955,delete)[0]
+    assert "устарело" in step(956,delete)[0]
+    assert f"admin_tariff:{tid}" not in step(957,"admin_tariffs")[1]
+    assert "Отключена" in step(958,"admin_trials")[0]
+    step(959,f"admin_toggle_tariff:{tid}")
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT is_deleted,is_active,is_visible FROM tariffs WHERE id=?",(tid,)).fetchone()==(1,0,0)
+        assert db.execute("SELECT tariff_id,is_enabled FROM trial_offers WHERE is_primary=1").fetchone()==(None,0)
+        assert db.execute("SELECT server_id,tariff_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(sid,tid)
+        dest = db.execute("SELECT id FROM servers WHERE name='QA Login'").fetchone()[0]
+        db.execute("UPDATE servers SET selected_inbound_ids='[7]' WHERE id=?",(dest,))
+        db.execute("INSERT OR IGNORE INTO server_groups(server_id,group_id) VALUES(?,1)",(dest,))
+    fixture.old_sub="expected-sub"
+    assert f"confirm:{kid}:{dest}" in step(973,f"replace:{kid}")[1]
+    assert f"recreate:{kid}:{dest}" in step(974,f"confirm:{kid}:{dest}")[1]
+    title, buttons = screen(975,1,f"recreate:{kid}:{dest}")
+    assert fixture.old_removed and fixture.new_record, title
+    new_client = fixture.new_record["client"]
+    assert new_client["expiryTime"] == -3600000 and new_client["password"] and new_client["auth"]
+    assert any(b.get("url","").endswith("/"+new_client["subId"]) for b in buttons.values()), title
+    with sqlite3.connect(dbfile) as db:
+        assert db.execute("SELECT server_id,sub_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(dest,new_client["subId"])
+        other = db.execute("INSERT INTO tariffs(name,duration_days) VALUES('Previously used',3)").lastrowid
+        db.execute("UPDATE trial_offers SET tariff_id=?,is_enabled=0 WHERE is_primary=1",(other,))
+        db.execute("INSERT INTO trial_offers(tariff_id,is_enabled) VALUES(?,0)",(other,))
+    _, delete = confirm_for(f"admin_confirmdel:{other}","admin_deletetariff:")
+    assert "удалён" in step(960,delete)[0]
+    _, drop = confirm_for(remove,"admin_sync:drop:")
+    assert "удалён из бота" in step(961,drop)[0]
+    assert "устарело" in step(962,drop)[0]
+    assert f"admin_server:{sid}" not in step(963,"admin_servers")[1]
+    with sqlite3.connect(dbfile) as db:
+        assert not db.execute("SELECT 1 FROM server_groups WHERE server_id=?",(sid,)).fetchone()
+        assert not db.execute("SELECT 1 FROM servers WHERE id=?",(sid,)).fetchone()
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    print("Server removal after key transfer, protected bindings, panel address change, active and disabled trial deletion passed")
     print("Step-by-step server setup, validation, back, retry, authentication, groups and inbound selection passed")
 
 

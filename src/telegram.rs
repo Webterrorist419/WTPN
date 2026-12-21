@@ -581,7 +581,7 @@ async fn user_action(
         ["configure", _] => "new_key_server_select",
         [action @ ("recreate" | "provision"), _, _] => {
             let replaced = *action == "recreate";
-            keys::mutate(
+            let result = keys::mutate(
                 app,
                 uid,
                 key,
@@ -589,8 +589,42 @@ async fn user_action(
                 json!({"server_id":sid}),
                 idem,
             )
-            .await?;
-            return delivery(app, uid, key).await;
+            .await;
+            let info = |text: &str| {
+                page(
+                    text,
+                    vec![vec![btn("🔑 Подписка", &format!("key:{key}")), home(app)]],
+                )
+            };
+            if let Err(error) = result {
+                let summary = db::run(&app.db, move |c| api::summary(c, uid, key)).await?;
+                if summary["pending_operations"]
+                    .as_array()
+                    .is_some_and(|ops| !ops.is_empty())
+                {
+                    return Ok(info(
+                        "Изменение подключения ещё не завершено. Бот повторит попытку автоматически. Проверьте подписку позже.",
+                    ));
+                }
+                return match error.downcast_ref::<Fault>() {
+                    Some(Fault("server_full" | "server_unavailable")) if replaced => {
+                        render(app, uid, "key_replace_server_unavailable", ctx).await
+                    }
+                    Some(Fault("panel_unavailable" | "panel_identity_changed")) => Ok(info(
+                        "Не удалось проверить подключение на сервере. Повторите попытку позже или обратитесь в поддержку.",
+                    )),
+                    Some(Fault("action_unavailable")) if replaced => Ok(info(
+                        "Сейчас ключ нельзя заменить. Проверьте срок действия и остаток трафика в карточке подписки.",
+                    )),
+                    _ => Err(error),
+                };
+            }
+            return match delivery(app, uid, key).await {
+                Ok(view) => Ok(view),
+                Err(_) => Ok(info(
+                    "Сервер выбран. Ссылку пока не удалось получить. Откройте подписку через несколько минут.",
+                )),
+            };
         }
         ["renew", _] => "payment_tariff_select",
         ["tariff", _, _] => "payment_method_select",

@@ -489,7 +489,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         ("configure.start", !configured && active && !exhausted),
         (
             "replace.start",
-            configured && state == "active" && !exhausted,
+            configured && matches!(state, "active" | "awaiting_first_use") && !exhausted,
         ),
     ] {
         let reason = if !ok {

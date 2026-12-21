@@ -1,6 +1,71 @@
 use crate::*;
 use telegram::{btn, page, remember};
 
+pub async fn delete_tariff(
+    app: &App,
+    chat: i64,
+    id: i64,
+    args: &[&str],
+    prev: &Value,
+) -> Result<Value> {
+    let confirm = args[0] == "admin_deletetariff";
+    let stale = || {
+        page(
+            "Подтверждение устарело. Откройте тариф заново.",
+            vec![vec![btn("К тарифам", "admin_tariffs")]],
+        )
+    };
+    if confirm && !(prev["tariff"] == id && args.get(2).is_some_and(|p| *p == prev["proof"])) {
+        return Ok(stale());
+    }
+    let expected = prev["revision"].clone();
+    let (row, removed) = db::run(&app.db,move|c|{
+        let tx=c.transaction()?;
+        let row=one(&tx,"SELECT t.*,EXISTS(SELECT 1 FROM trial_offers WHERE tariff_id=t.id AND is_enabled=1) AS trial FROM tariffs t WHERE t.id=? AND t.system_type IS NULL AND t.is_deleted=0",[id])?;
+        if !confirm || row.is_null() || expected != digest(row.to_string()) {
+            return Ok((row,false));
+        }
+        tx.execute("UPDATE trial_offers SET is_enabled=0,tariff_id=CASE WHEN is_primary=1 THEN NULL ELSE tariff_id END WHERE tariff_id=?",[id])?;
+        require(tx.execute("UPDATE tariffs SET is_deleted=1,is_visible=0,is_active=0 WHERE id=? AND is_deleted=0 AND system_type IS NULL",[id])?==1,"conflict")?;
+        tx.commit()?;
+        Ok((row,true))
+    }).await?;
+    if row.is_null() || (confirm && !removed) {
+        return Ok(stale());
+    }
+    let name = html(s(&row["name"]));
+    if removed {
+        return Ok(page(
+            &format!("✅ Тариф «{name}» удалён. Выданные подписки сохранены."),
+            vec![vec![btn("К тарифам", "admin_tariffs")]],
+        ));
+    }
+    let proof = token(9);
+    remember(
+        app,
+        chat,
+        json!({"tariff":id,"revision":digest(row.to_string()),"proof":proof}),
+    )
+    .await;
+    let trial = if row["trial"] == 1 {
+        "\n⚠️ Пробная выдача по этому тарифу отключится."
+    } else {
+        ""
+    };
+    Ok(page(
+        &format!(
+            "Удалить тариф «{name}»?{trial}\nВыданные подписки и история платежей сохранятся."
+        ),
+        vec![
+            vec![btn(
+                "✅ Да, удалить",
+                &format!("admin_deletetariff:{id}:{proof}"),
+            )],
+            vec![btn("Отмена", &format!("admin_tariff:{id}"))],
+        ],
+    ))
+}
+
 fn positive(value: &str, max: i64) -> Result<i64> {
     let v = value.parse::<i64>()?;
     require((0..=max).contains(&v), "invalid_request")?;
@@ -79,21 +144,79 @@ pub fn panel_url(raw: &str) -> Result<url::Url> {
     Ok(url)
 }
 
+fn bindings(c: &Connection, id: i64) -> Result<Vec<Value>> {
+    rows(
+        c,
+        "SELECT id,panel_email,sub_id FROM vpn_keys WHERE server_id=? ORDER BY id",
+        [id],
+    )
+}
+
+async fn matches_panel(app: &App, v: &Value, keys: &[Value]) -> Result<bool> {
+    let panel = panel::Panel::connect(app, v.clone()).await?;
+    let clients = panel_sync::inventory(&panel).await?;
+    Ok(keys.iter().all(|key| {
+        clients
+            .get(s(&key["panel_email"]))
+            .is_some_and(|client| !s(&key["sub_id"]).is_empty() && client["subId"] == key["sub_id"])
+    }))
+}
+
 pub async fn update_panel(app: &App, id: i64, original: Value, v: Value) -> Result<Value> {
-    db::run(&app.db,move|c|{
-            let tx=c.transaction()?;
-            let srv=one(&tx,"SELECT * FROM servers WHERE id=?",[id])?;
-            require(srv==original,"conflict")?;
-            let same=["host","protocol","port","web_base_path"].iter().all(|k|v[*k]==srv[*k]);
-            if !same{
-                let conflicts=one(&tx,"SELECT 1 FROM vpn_keys WHERE server_id=? UNION ALL SELECT 1 FROM server_capacity_reservations WHERE server_id=? LIMIT 1",[id,id])?;
-                require(conflicts.is_null(),"action_unavailable")?;
+    let back = |msg: &str| {
+        page(
+            msg,
+            vec![vec![
+                btn(
+                    "Изменить подключение",
+                    &format!("admin_field:connection:{id}"),
+                ),
+                btn("К серверу", &format!("admin_server:{id}")),
+            ]],
+        )
+    };
+    let same = panel::Panel::endpoint(&original) == panel::Panel::endpoint(&v);
+    let mut keys = vec![];
+    if !same {
+        keys = db::run(&app.db, move |c| bindings(c, id)).await?;
+        if !keys.is_empty() {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                matches_panel(app, &v, &keys),
+            )
+            .await
+            {
+                Ok(Ok(true)) => (),
+                Ok(Ok(false)) => {
+                    return Ok(back(
+                        "На новой панели не совпадают клиенты или идентификаторы подписок. Подключение не изменено. Для другой панели добавьте отдельный сервер и перенесите ключи.",
+                    ));
+                }
+                _ => {
+                    return Ok(back(
+                        "Не удалось сверить ключи. Проверьте доступ к списку клиентов 3x-ui. Прежнее подключение сохранено.",
+                    ));
+                }
             }
-            tx.execute("UPDATE servers SET name=?,host=?,port=?,web_base_path=?,protocol=?,login=?,password=?,api_token=?,panel_version=?,panel_checked_at=CURRENT_TIMESTAMP,selected_inbound_ids=CASE WHEN ? THEN selected_inbound_ids ELSE '[]' END WHERE id=?",
-            params![s(&v["name"]),s(&v["host"]),n(&v["port"]),s(&v["web_base_path"]),s(&v["protocol"]),s(&v["login"]),s(&v["password"]),v["api_token"].as_str(),s(&v["panel_version"]),same,id])?;
-            tx.commit()?;
-            Ok(())
-        }).await?;
+        }
+    }
+    let keep = same || !keys.is_empty();
+    let saved=db::run(&app.db,move|c|{
+        let tx=c.transaction()?;
+        let srv=one(&tx,"SELECT * FROM servers WHERE id=?",[id])?;
+        if srv!=original || (!same && (panel_sync::server_busy(&tx,id)? || bindings(&tx,id)?!=keys)) {
+            return Ok(false);
+        }
+        tx.execute("UPDATE servers SET name=?,host=?,port=?,web_base_path=?,protocol=?,login=?,password=?,api_token=?,panel_version=?,panel_checked_at=CURRENT_TIMESTAMP,selected_inbound_ids=CASE WHEN ? THEN selected_inbound_ids ELSE '[]' END,inbound_group_id=CASE WHEN ? THEN inbound_group_id END WHERE id=?",
+        params![s(&v["name"]),s(&v["host"]),n(&v["port"]),s(&v["web_base_path"]),s(&v["protocol"]),s(&v["login"]),s(&v["password"]),v["api_token"].as_str(),s(&v["panel_version"]),keep,keep,id])?;
+        tx.commit()?;
+        Ok(true)
+    }).await?;
+    if !saved {
+        return Ok(back(
+            "Настройки сервера изменились или идёт операция с ключами. Откройте карточку заново и повторите изменение.",
+        ));
+    }
     Ok(page(
         "✅ Подключение сохранено. Проверьте выбор инбаундов.",
         vec![vec![
@@ -144,8 +267,23 @@ pub async fn edit(app: &App, chat: i64, args: &[&str], msg: &Value, prev: &Value
         return Ok(page(prompt, vec![vec![btn("Отмена", &back)]]));
     }
     require(prev["next"] == next, "access_denied")?;
-    let op = op.to_string();
     let text = s(&msg["text"]).trim().to_string();
+    let hint = match op {
+        "capacity" if positive(&text, 10_000_000).is_err() => {
+            Some("Введите целое число от 0 до 10 000 000. 0 снимает ограничение.")
+        }
+        "srvname"
+            if text.is_empty() || text.chars().count() > 100 || text.contains(char::is_control) =>
+        {
+            Some("Введите название сервера одной строкой до 100 символов.")
+        }
+        _ => None,
+    };
+    if let Some(hint) = hint {
+        remember(app, chat, json!({"next":next})).await;
+        return Ok(page(hint, vec![vec![btn("Отмена", &back)]]));
+    }
+    let op = op.to_string();
     db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         save(&tx, &op, id, &text)?;
