@@ -121,7 +121,8 @@ export function SubscriptionDetails() {
           return <RowButton key={verb} icon={<Icon size={21} aria-hidden="true" />} title={t[verb]} onClick={() => start(verb)} />;
         })}
       </section>}
-      {bootstrap.edition !== "free" && <section className="panel row-group"><RowButton icon={<History size={21} aria-hidden="true" />} title={t.history} onClick={() => navigate('history/' + item.id)} />
+      {(bootstrap.edition !== "free" || item.actions['key.delete']?.allowed) && <section className="panel row-group">
+        {bootstrap.edition !== "free" && <RowButton icon={<History size={21} aria-hidden="true" />} title={t.history} onClick={() => navigate('history/' + item.id)} />}
         {item.actions['key.delete']?.allowed && <RowButton danger icon={<Trash2 size={21} aria-hidden="true" />} title={t.delete} onClick={() => start('delete')} />}
       </section>}
       {item.pending_operations.length > 0 && <section className="panel row-group">{item.pending_operations.map(operation => <RowButton icon={<RefreshCw size={21} aria-hidden="true" />} key={operation.id} title={t.checkOperation} onClick={() => navigate('operation/' + encodeURIComponent(operation.id))} />)}</section>}

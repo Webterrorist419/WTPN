@@ -445,6 +445,10 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     let k = owned(c, id, kid)?;
     let configured =
         n(&k["server_id"]) > 0 && !s(&k["sub_id"]).is_empty() && !s(&k["panel_email"]).is_empty();
+    // Only keys retained after server removal may be discarded before expiry.
+    // A newly purchased key awaiting its first configuration is not detached.
+    let detached = k["server_id"].is_null()
+        && !one(c, "SELECT 1 FROM rust_detached_keys WHERE key_id=?", [kid])?.is_null();
     let delayed = n(&k["first_use_duration_ms"]) > 0;
     let exhausted = n(&k["traffic_limit"]) > 0 && n(&k["traffic_used"]) >= n(&k["traffic_limit"]);
     let expiry = n(&k["panel_term_expiry_ms"]);
@@ -472,12 +476,12 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         } else {
             "active"
         }
-    } else if !configured {
-        "unconfigured"
     } else if exhausted {
         "exhausted"
     } else if expired {
         "expired"
+    } else if !configured {
+        "unconfigured"
     } else {
         "active"
     };
@@ -517,10 +521,15 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         !expired
     };
     let free = edition::free(c)?;
+    let deletable = detached || (!free && (!active || (!delayed && exhausted)));
+    let payment_pending = deletable && !one(c,
+        "SELECT 1 FROM payments WHERE vpn_key_id=? AND (status='pending' OR (status='paid' AND fulfillment_status='pending')) LIMIT 1",
+        [kid],
+    )?.is_null();
     for (name, ok) in [
         ("rename.start", true),
         ("renew.start", !free && !delayed),
-        ("delete", !free && !active),
+        ("delete", deletable),
         ("configure.start", !configured && active && !exhausted),
         (
             "replace.start",
@@ -532,7 +541,11 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     ] {
         let reason = if !ok {
             Some("action_unavailable")
-        } else if !pending.is_empty() || rename_pending || resetting {
+        } else if !pending.is_empty()
+            || rename_pending
+            || resetting
+            || (name == "delete" && payment_pending)
+        {
             Some("operation_pending")
         } else {
             None
@@ -544,7 +557,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         && setting(c, "device_limit_mode")? == "hwid"
         && version(s(&k["panel_version"])) >= [3, 7, 0];
     Ok(
-        json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
+        json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"detached":detached,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
     )
 }
 pub fn version(raw: &str) -> [u32; 3] {

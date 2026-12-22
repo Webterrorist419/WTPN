@@ -50,6 +50,7 @@ fn key_vars(k: &Value, texts: &Value) -> BTreeMap<String, String> {
     let status = match s(&k["state"]) {
         "expired" | "disabled" => s(&texts["key.status.expired"]),
         "exhausted" => s(&texts["key.status.traffic_exhausted"]),
+        _ if k["detached"] == true => "🟠",
         "awaiting_first_use" => "⏳",
         "state_unavailable" => "❔",
         _ => s(&texts["key.status.active"]),
@@ -157,7 +158,13 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                     .collect::<Vec<_>>()
                     .join("\n\n"),
             );
-            let active = items.iter().filter(|k| k["state"] != "expired").count();
+            let active = items
+                .iter()
+                .filter(|k| {
+                    k["detached"] != true
+                        && !matches!(s(&k["state"]), "expired" | "disabled" | "exhausted")
+                })
+                .count();
             vars.insert("keys_total".into(), items.len().to_string());
             vars.insert("keys_active".into(), active.to_string());
             vars.insert("keys_expired".into(), (items.len() - active).to_string());

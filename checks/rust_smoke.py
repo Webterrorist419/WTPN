@@ -195,6 +195,30 @@ def exercise(base, database):
             assert status == ("synced",), status
         print("3x-ui composition, ownership and replay passed")
     else:
+        # A new draft is protected, but a key left behind by a server removal
+        # can be discarded without contacting either panel or resetting the trial.
+        kid = b.call("trials/1/activate", {}, idem="trial-detach")["key_id"]
+        route = f"subscriptions/{kid}"
+        assert not b.call(route)["actions"]["key.delete"]["allowed"]
+        b.call(route + "/delete", {}, expected=409, idem="draft-delete")
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO rust_detached_keys VALUES(?, 'old_client', 'old_sub')", (kid,))
+        item = b.call(route)
+        assert item["detached"] and item["actions"]["key.delete"]["allowed"]
+        assert item["actions"]["key.configure.start"]["allowed"]
+        a.call(route + "/delete", {}, expected=404, idem="foreign-delete")
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 day') WHERE id=?", (kid,))
+        assert b.call(route)["state"] == "expired"
+        deleted = b.call(route + "/delete", {}, idem="owner-delete")
+        assert deleted["deleted"] and b.call(route + "/delete", {}, idem="owner-delete") == deleted
+        b.call(route, expected=404)
+        assert not b.call("trial-offers")["offers"][0]["eligible"]
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT 1 FROM rust_detached_keys WHERE key_id=?", (kid,)).fetchone()
+            assert db.execute("SELECT count(*) FROM payments WHERE vpn_key_id IS NULL AND purpose='trial' AND status='paid'").fetchone()==(1,)
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        print("Detached deletion, draft protection, owner checks, trial history and replay passed")
         subscription_formats(a, database)
     return a
 

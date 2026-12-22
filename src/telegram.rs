@@ -439,6 +439,12 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     let mut view = if command.starts_with("admin_") {
         require(app.admins().contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?
+    } else if command.starts_with("delete_ok:") {
+        require(previous["confirm_delete"] == command, "action_unavailable")?;
+        let key = n(&previous["kid"]);
+        let deleted = keys::read(app, uid, key, "summary").await?;
+        keys::mutate(app, uid, key, "delete", json!({}), idem).await?;
+        render(app, uid, "my_keys_key_deleted", json!({"deleted": deleted})).await?
     } else if command.starts_with("extra:")
         || command.starts_with("charge:")
         || command.starts_with("device:")
@@ -603,9 +609,19 @@ async fn user_action(
             "my_keys"
         }
         ["delete", _] => {
-            ctx["deleted"] = keys::read(app, uid, key, "summary").await?;
-            keys::mutate(app, uid, key, "delete", json!({}), idem).await?;
-            "my_keys_key_deleted"
+            let item = keys::read(app, uid, key, "summary").await?;
+            require(
+                item["actions"]["key.delete"]["allowed"] == true,
+                "action_unavailable",
+            )?;
+            let proof = format!("delete_ok:{key}:{}", token(10));
+            remember(app, chat, json!({"confirm_delete":proof,"kid":key})).await;
+            let label = s(&app.seed["page.key_details.button.btn_key_delete"]);
+            let cancel = s(&app.seed["page.key_replace_confirm.button.btn_key_flow_back"]);
+            return Ok(page(
+                &format!("{label} <b>{}</b>?", html(s(&item["name"]))),
+                vec![vec![btn(label, &proof), btn(cancel, &format!("key:{key}"))]],
+            ));
         }
         ["devices", _] => {
             ctx["devices"] = keys::read(app, uid, key, "devices").await?["devices"].clone();

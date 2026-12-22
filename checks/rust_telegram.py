@@ -322,10 +322,11 @@ def server_setup_test(work,fixture):
         other_uid=db.execute("INSERT INTO users(telegram_id,referral_code) VALUES(907777,'extra1')").lastrowid
         duplicate_uid=db.execute("INSERT INTO users(telegram_id,referral_code) VALUES(908888,'extra2')").lastrowid
         web_uid=db.execute("INSERT INTO users(referral_code) VALUES('web-only')").lastrowid
+        stale_key=db.execute("INSERT INTO vpn_keys(user_id,server_id,panel_email,sub_id,tariff_id,custom_name) VALUES(?,?,'retired','retired-sub',1,'Old server')",(duplicate_uid,dest)).lastrowid
         web_key=db.execute("INSERT INTO vpn_keys(user_id,server_id,panel_email,sub_id,tariff_id,traffic_used) VALUES(?,?,'site_old','web-sub',1,70)",(web_uid,dest)).lastrowid
     assert "устарело" in step(977,drop)[0]
     _,drop=confirm_for(ask,"admin_sync:drop:")
-    assert "Отвязано ключей — 2" in step(978,drop)[0]
+    assert "Отвязано ключей — 3" in step(978,drop)[0]
     with sqlite3.connect(dbfile) as db:
         assert not db.execute("SELECT 1 FROM servers WHERE id=?",(dest,)).fetchone()
         assert db.execute("SELECT server_id,panel_email,sub_id,tariff_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(None,None,None,tid)
@@ -349,6 +350,13 @@ def server_setup_test(work,fixture):
     step(987,f"admin_select:{replacement}:7")
     assert "остались без изменений" in step(988,f"admin_save:{replacement}")[0]
     assert "Уже привязано — 3" in step(986,f"admin_sync:reload:{replacement}")[0]
+    # The ordinary account can discard the unmatched key after the server change.
+    _,actions=screen(989,908888,"cmd_my_keys")
+    assert f"delete:{stale_key}" in actions and f"configure:{stale_key}" in actions,actions
+    prompt,actions=screen(990,908888,f"delete:{stale_key}")
+    assert "Old server" in prompt
+    screen(991,908888,next(k for k in actions if k.startswith("delete_ok:")))
+    print("Ordinary user deleted a detached key after server replacement")
     with sqlite3.connect(dbfile) as db:
         assert db.execute("SELECT id,server_id,tariff_id,sub_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(kid,replacement,tid,"changed-sub")
         assert db.execute("SELECT sub_id,traffic_used FROM vpn_keys WHERE id=?",(web_key,)).fetchone()==("web-sub",70)

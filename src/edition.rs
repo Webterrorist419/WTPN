@@ -92,7 +92,7 @@ pub fn api_route(route: &str) -> bool {
             | [
                 "subscriptions",
                 _,
-                "access" | "devices" | "replace" | "rename" | "configure"
+                "access" | "devices" | "replace" | "rename" | "configure" | "delete"
             ]
             | ["subscriptions", _, "devices", _, "delete"]
     )
@@ -196,6 +196,8 @@ pub fn allowed(cmd: &str) -> bool {
         | "confirm"
         | "recreate"
         | "rename"
+        | "delete"
+        | "delete_ok"
         | "name"
         | "devices"
         | "device"

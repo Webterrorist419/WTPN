@@ -276,6 +276,13 @@ pub async fn mutate(
         }
         if act=="replace" && edition::free(&tx)?{tx.execute("UPDATE free_keys SET replaced=unixepoch() WHERE key_id=?",[kid])?;}
         tx.execute("INSERT INTO account_operations(id,user_id,kind,idempotency_key,fingerprint,request_json,created_at) VALUES(?,?,?,?,?,?,unixepoch())",params![op,uid,kind,idem,fp,request.to_string()])?;
+        // Delete locally in the same transaction that checked ownership and state.
+        // An import cannot reattach this key between authorization and deletion.
+        if act=="delete" && k["server_id"].is_null(){
+            lifecycle::forget(&tx,uid,kid)?;
+            let result=complete(&tx,&op,json!({"key_id":kid,"state":"completed","deleted":true}))?;
+            tx.commit()?;return Ok((op,request,result))
+        }
         if act=="rename"{
             let name=s(&data["name"]).trim();
             require((1..=30).contains(&name.chars().count())&&!name.contains(char::is_control),"invalid_request")?;
@@ -351,12 +358,7 @@ pub async fn mutate(
     db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         if delete {
-            tx.execute(
-                "UPDATE payments SET vpn_key_id=NULL WHERE vpn_key_id=? AND user_id=?",
-                [kid, uid],
-            )?;
-            tx.execute("DELETE FROM notification_log WHERE vpn_key_id=?", [kid])?;
-            tx.execute("DELETE FROM vpn_keys WHERE id=? AND user_id=?", [kid, uid])?;
+            lifecycle::forget(&tx, uid, kid)?;
         }
         let result = complete(&tx, &op, state)?;
         tx.commit()?;

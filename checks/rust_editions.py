@@ -316,6 +316,24 @@ def telegram(root,authenticated):
             screen(47,1,"admin_email:cancel:2")
             with sqlite3.connect(dbfile) as db:
                 assert db.execute("SELECT channel,topic,state FROM mail_runs WHERE id=2").fetchone()==("email","news","cancelled")
+            assert not browser.call("subscriptions/1")["actions"]["key.delete"]["allowed"]
+            browser.call("subscriptions/1/delete",{},expected=409,idem="active-delete")
+            with sqlite3.connect(dbfile) as db:
+                db.execute("INSERT INTO rust_detached_keys SELECT id,panel_email,sub_id FROM vpn_keys WHERE id=1")
+                db.execute("UPDATE vpn_keys SET server_id=NULL,panel_email=NULL,sub_id=NULL WHERE id=1")
+            assert browser.call("subscriptions/1")["actions"]["key.delete"]["allowed"]
+            assert "delete:1" in screen(48,17,"cmd_my_keys")[1]
+            _,ask=screen(49,17,"delete:1")
+            assert "key:1" in ask and any(x.startswith("delete_ok:1:") for x in ask)
+            assert "delete:1" in screen(50,17,"key:1")[1]
+            _,ask=screen(51,17,"delete:1")
+            proof=next(x for x in ask if x.startswith("delete_ok:1:"))
+            screen(52,17,proof)
+            assert not browser.call("subscriptions")["items"]
+            with sqlite3.connect(dbfile) as db:
+                assert not db.execute("SELECT 1 FROM rust_detached_keys WHERE key_id=1").fetchone()
+                assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            print("FREE active key protected, detached key confirmation, cancel and delete passed")
         # A local SMTP fixture accepts only the requested test while ordinary mail is disabled.
         with sqlite3.connect(dbfile) as db:
             opts.update(enabled=False,tls="mock",port=smtp.server_address[1])
