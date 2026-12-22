@@ -56,7 +56,6 @@ export function Runtime({ environment }: { environment: Environment }) {
     setLoading(!retainApplication); setError(undefined);
     (async () => {
       let identity: Session | null = null;
-      let launch: { digest: string; account_id: number } | undefined;
       const localLogout = logoutPending();
       if (localLogout && navigator.onLine) {
         try { await api.request('/auth/logout', 'POST'); logoutPending(false); }
@@ -65,22 +64,12 @@ export function Runtime({ environment }: { environment: Environment }) {
       const initial = await api.request<Bootstrap>('/bootstrap');
       const presentation = await api.request<UiSettings>('/ui/settings');
       if (!localLogout) {
-        // A valid Mini App session survives a long payment return even after
-        // the original launch initData expires.
+        // Existing sessions remain valid. New Mini App sessions use email OTP.
         try { identity = await api.request<Session>('/auth/session'); } catch (failure) { if (!(failure instanceof ApiError && failure.status === 401)) throw failure; }
-        if (environment.initData) {
-          const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(environment.initData));
-          const digest = Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('');
-          const previous = stored<{ digest: string; account_id: number } | null>('miniapp-launch', null);
-          if (identity?.source !== 'mini_app' || previous?.digest !== digest || previous?.account_id !== identity.account_id)
-            identity = await api.request<Session>('/auth/telegram', 'POST', { init_data: environment.initData });
-          launch = { digest, account_id: identity.account_id };
-        }
       }
       if (!active) return;
       bindSession(identity); setBootstrap(initial); setSettings(presentation);
       if (retainApplication && identity?.account_id === session?.account_id) refresh();
-      if (launch) remember('miniapp-launch', launch);
       setPreset(presentation.preset); setTheme(savedTheme(identity?.account_id));
       remember('bootstrap', initial); remember('ui-settings', presentation);
       if (identity) {
@@ -153,7 +142,7 @@ export function Runtime({ environment }: { environment: Environment }) {
   if (loading || loggingOut) return <div className="system-ui" data-preset={preset} data-theme={theme}><Loading /></div>;
   if (error || !bootstrap || !settings) return <div className="system-ui" data-preset={preset} data-theme={theme}><Failure error={error} retry={() => setAttempt(value => value + 1)} /></div>;
   const value: AppContextValue = { api, environment, session, bootstrap, settings, route: path, param, revision, refresh,
-    loginWithTelegram: async () => { const identity = await loginWithTelegram(api); if (identity) value.authenticated(identity); },
+    loginWithTelegram: async () => { if (environment.kind === "telegram") return; const identity = await loginWithTelegram(api); if (identity) value.authenticated(identity); },
     navigate, preset, theme, preview: false, section, back, launch, storage: applicationStorage,
     status: { offline, cachedAt, newUi, updating },
     update: async () => { setUpdating(true); try { await updateShell(); } finally { setUpdating(false); } },

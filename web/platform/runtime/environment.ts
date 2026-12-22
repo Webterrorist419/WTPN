@@ -48,7 +48,7 @@ export async function loadEnvironment(): Promise<Environment> {
   if (!telegramLaunch) {
     try {
       // The official SDK restores its tab-local launch after navigation replaces
-      // the fragment. This is only a loading hint; the server still verifies it.
+      // the fragment. This hint selects the UI only and never authenticates the user.
       const saved = JSON.parse(sessionStorage.getItem('__telegram__initParams') || 'null');
       telegramLaunch = typeof saved?.tgWebAppData === 'string' && saved.tgWebAppData.length > 0;
     } catch { /* Storage may be unavailable or contain an invalid SDK cache. */ }
@@ -62,7 +62,10 @@ export async function loadEnvironment(): Promise<Environment> {
       document.head.append(script);
     });
   }
-  return createEnvironment();
+  const environment = createEnvironment();
+  // Keep the email-only form even when the SDK fails to load.
+  if (telegramLaunch && environment.kind === 'browser') environment.kind = 'telegram';
+  return environment;
 }
 export function createEnvironment(hostIntegration = true): Environment {
   const tg = hostIntegration && window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : undefined;

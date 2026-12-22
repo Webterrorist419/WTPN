@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.2.1
+default_release=rust-v0.2.2
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -638,17 +638,18 @@ case "$action" in
         fi
         read -rp 'SMTP-сервер > ' host
         read -rp 'Порт [465] > ' port
-        read -rp 'TLS или STARTTLS [TLS] > ' tls
-        read -rp 'Имя пользователя [-] > ' username
-        read -rsp 'Пароль приложения > ' pass; printf '\n'
-        read -rp 'Адрес отправителя > ' sender
-        read -rp 'Имя отправителя [WTPN] > ' sender_name
-        read -rp 'Reply-To [-] > ' reply
-        read -rp 'Тайм-аут в секундах [15] > ' timeout
-        read -rp 'Писем в минуту [30] > ' rate
-        read -rp 'Число повторов [3] > ' retries
-        read -rp 'Адрес тестового письма [Enter — пропустить] > ' test
-        printf '%s\n' "$host" "${port:-465}" "${tls:-tls}" "${username:--}" "${pass:--}" "$sender" "${sender_name:-WTPN}" "${reply:--}" "${timeout:-15}" "${rate:-30}" "${retries:-3}" "$test" |
+        port=${port:-465}
+        case $port in
+            465) tls=tls ;;
+            587|25) tls=starttls ;;
+            *) read -rp 'Шифрование TLS или STARTTLS [STARTTLS] > ' tls; tls=${tls:-starttls} ;;
+        esac
+        read -rp 'Email отправителя > ' sender
+        read -rp 'Логин [Enter — тот же email, дефис — без авторизации] > ' username
+        username=${username:-$sender}
+        pass=-
+        if [[ $username != - ]]; then read -rsp 'Пароль приложения > ' pass; printf '\n'; fi
+        printf '%s\n' "$host" "$port" "$tls" "$username" "$pass" "$sender" "WTPN" "-" "15" "30" "3" "" |
             runuser -u "$account" -- "./$prefix" --smtp || fail "Проверьте SMTP и учётные данные"
         unset pass
         printf '✅ SMTP настроен\n'

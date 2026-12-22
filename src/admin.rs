@@ -537,7 +537,7 @@ async fn dispatch(
                 for (i,commands) in [["admin_servers","admin_payments"],["admin_users","admin_marketing"],["admin_bot_settings","admin_modules"]].into_iter().enumerate(){
                     buttons.push(commands.into_iter().enumerate().map(|(j,cmd)|btn(&tr(&format!("admin_misc.admin_main_menu_kb.{}",2*i+j+1)),cmd)).collect());
                 }
-                buttons.push(line("📧 Почта и рассылки","admin_email:campaigns"));
+                buttons.push(line("📧 Почта","admin_email:campaigns"));
             },
             "admin_servers"=>{
                 title=tr("admin_misc.admin_main_menu_kb.1");
@@ -683,7 +683,7 @@ async fn dispatch(
                 buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}:{}",if u["is_banned"]==1{0}else{1})));
             },
             "admin_marketing"=>{
-                buttons.push(line("📧 Почтовые и совместные рассылки","admin_email:campaigns"));
+                buttons.push(line("📧 Почта","admin_email:campaigns"));
                 title=tr("admin_misc.admin_main_menu_kb.4");
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_refs"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
@@ -699,7 +699,7 @@ async fn dispatch(
                 buttons.push(choices);
             },
             "admin_bot_settings"=>{
-                buttons.push(line("📧 Почтовый сервер","admin_email"));
+                buttons.push(line("⚙️ Подключение SMTP","admin_email:config"));
                 if app.cfg.free(){buttons.push(line("❤️ Поддержка проекта","admin_donate"));}
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.2"),"admin_web"));

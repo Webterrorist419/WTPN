@@ -29,7 +29,7 @@ export function EmailLogin() {
     else authenticated(result);
   });
   return <section className="panel form-panel">
-    <h2>{session ? 'Привязать или изменить почту' : 'Вход и регистрация по почте'}</h2>
+    <h2>{session ? 'Привязать или изменить почту' : environment.kind === 'telegram' ? 'Вход по почте' : 'Вход и регистрация по почте'}</h2>
     <form className="stack" onSubmit={e => { e.preventDefault(); void (pending ? confirm() : send()); }}>
       <Field label="Email"><input type="email" required autoComplete="email" value={email} onChange={e => { setEmail(e.target.value); setPending(false); }} /></Field>
       {pending && <><Field label="Код из письма · 10 минут"><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" maxLength={6} required value={code} onChange={e => setCode(e.target.value)} /></Field>
@@ -45,7 +45,7 @@ type Contact = Record<keyof typeof preferences, number> & {
   sessions: { current: number; source: string; created_at: number; authentication_method: string }[];
 };
 export function Profile() {
-  const { api, refresh, logout } = useApp();
+  const { api, refresh, logout, environment } = useApp();
   const state = useResource<Contact>('/account/contact'), action = useAction();
   function save(key: string, value: boolean | string) {
     void action.run(async () => { await api.request('/account/contact','POST',{ action: 'preferences', [key]: value }); refresh(); });
@@ -61,7 +61,7 @@ export function Profile() {
       <p>Telegram · {p.telegram_id || '—'}<br/>Регистрация · {p.created_at}</p>
       <Field label="Язык уведомлений"><select value={p.language} disabled={action.busy} onChange={e => save('language',e.target.value)}>
         {['ru','en','ar','de','es','fa','fr','id','ja','pt','sk','tr','vi','zh-CN','zh-TW'].map(x => <option key={x}>{x}</option>)}</select></Field>
-      {p.email && p.telegram_id && <><Button tone="quiet" onClick={() => detach('email')}>Отвязать почту</Button>
+      {p.email && p.telegram_id && <>{environment.kind !== 'telegram' && <Button tone="quiet" onClick={() => detach('email')}>Отвязать почту</Button>}
         <Button tone="quiet" onClick={() => detach('telegram')}>Отвязать Telegram</Button></>}
     </section>
     <EmailLogin />

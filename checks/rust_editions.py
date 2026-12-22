@@ -275,7 +275,8 @@ def telegram(root,authenticated):
             assert "Шаг 1" in screen(28,1,"admin_email:new:email")[0]
             assert "Шаг 2" in message(29,"QA subject")["text"]
             view=message(30,"QA content")
-            assert "Предпросмотр" in view["text"] and "QA content" in view["text"]
+            assert "QA subject" in view["text"] and "QA content" in view["text"]
+            assert not any(token in str(view) for token in ["admin_email:advanced","admin_email:audience","edit:starts","edit:language","edit:image"])
             screen(31,1,"admin_email:edit:test:draft")
             assert "один адрес" in message(32,"bad email")["text"]
             first=message(33,"admin@example.test")["text"]
@@ -285,22 +286,36 @@ def telegram(root,authenticated):
             assert any(k.startswith("admin_email:again:draft:") for k in screen(34,1,"admin_email:edit:test:draft")[1])
             with sqlite3.connect(dbfile) as db:
                 assert db.execute("SELECT COUNT(*) FROM mail_runs").fetchone()==(1,)
-            screen(35,1,"admin_email:on:draft")
-            screen(36,1,"admin_email:edit:name")
-            message(37,"QA")
+            with sqlite3.connect(dbfile) as db:
+                opts["enabled"]=True
+                db.execute("UPDATE settings SET value=? WHERE key='mail_options'",(json.dumps(opts),))
             assert browser.call("bootstrap")["auth"]["email_login_available"]
-            screen(38,1,"admin_email:edit:starts:draft")
-            message(39,"2099-12-01 10:00")
-            _,actions=screen(40,1,"admin_email:draft")
-            review=next(k for k in actions if k.startswith("admin_email:review:"))
-            title,actions=screen(41,1,review)
-            assert "Подтвердите" in title
+            _,settings=screen(35,1,"admin_email:config")
+            assert set(settings)=={"admin_email:edit:"+x for x in ["host","port","from","username","password"]}|{"admin_email:connect","admin_email:campaigns"}
+            screen(36,1,"admin_email:edit:username")
+            message(37,"smtp-user")
+            screen(38,1,"admin_email:edit:port")
+            message(39,"587")
+            with sqlite3.connect(dbfile) as db:
+                pending=json.loads(db.execute("SELECT value FROM settings WHERE key='smtp_draft_1'").fetchone()[0])
+                assert pending["config"]["tls"]=="starttls"
+            screen(40,1,"admin_email:edit:port")
+            message(41,"1 TLS")
+            assert "прежними" in screen(42,1,"admin_email:connect")[0]
+            assert browser.call("bootstrap")["auth"]["email_login_available"]
+            with sqlite3.connect(dbfile) as db:
+                assert json.loads(db.execute("SELECT value FROM settings WHERE key='mail_options'").fetchone()[0])==opts
+            screen(43,1,"admin_email:discard")
+            title,actions=screen(44,1,"admin_email:draft")
+            assert "QA subject" in title and "QA content" in title
+            confirm=next(k for k in actions if k.startswith("admin_email:send:"))
             with sqlite3.connect(dbfile) as db:
                 assert db.execute("SELECT COUNT(*) FROM mail_runs").fetchone()==(1,)
-            confirm=next(k for k in actions if k.startswith("admin_email:send:"))
-            assert "admin_email:pause:2" in screen(42,1,confirm)[1]
-            assert "admin_email:resume:2" in screen(43,1,"admin_email:pause:2")[1]
-            screen(44,1,"admin_email:cancel:2")
+            assert "admin_email:pause:2" in screen(45,1,confirm)[1]
+            assert "admin_email:resume:2" in screen(46,1,"admin_email:pause:2")[1]
+            screen(47,1,"admin_email:cancel:2")
+            with sqlite3.connect(dbfile) as db:
+                assert db.execute("SELECT channel,topic,state FROM mail_runs WHERE id=2").fetchone()==("email","news","cancelled")
         # A local SMTP fixture accepts only the requested test while ordinary mail is disabled.
         with sqlite3.connect(dbfile) as db:
             opts.update(enabled=False,tls="mock",port=smtp.server_address[1])
@@ -312,7 +327,7 @@ def telegram(root,authenticated):
             wait(lambda:db.execute("SELECT state FROM mail_queue WHERE unique_ref='test:offline'").fetchone()==("accepted",))
             assert db.execute("SELECT state FROM mail_queue WHERE id=?",(pending,)).fetchone()==("pending",)
             assert "принял тестовое письмо" in outgoing.get(timeout=10)[1]["text"]
-            print("Guided draft, confirmation, SMTP test while paused, errors and receipts passed")
+            print("Subject/body, approval, SMTP edit isolation, failed connection, test send and receipts passed")
 
 
 if __name__=="__main__":
