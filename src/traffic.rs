@@ -59,6 +59,12 @@ fn save(c: &Connection, key: &Value, row: &Value, traffic: &Value, checked: i64)
     } else {
         (None, None, false)
     };
+    // A counter increase is VPN use even if 3x-ui still reports an old lastOnline.
+    let last = if used.is_some_and(|v| v > n(&key["traffic_used"])) && edition::free(c)? {
+        last.max(checked)
+    } else {
+        last
+    };
     let changed=c.execute("UPDATE vpn_keys SET
         panel_term_expiry_ms=?1,panel_term_enabled=?2,panel_term_checked_at=?3,
         expires_at=CASE WHEN first_use_duration_ms IS NULL THEN expires_at WHEN ?1>0 THEN datetime(?1/1000,'unixepoch') END,
@@ -215,9 +221,15 @@ fn replacement_preserves_consumption() -> Result<()> {
     assert_eq!(k["traffic_limit"], 1000);
     assert_eq!(k["carried"], 300);
     assert!(n(&k["deadline"]) > now());
+    set(&c, "wtpn_edition", "free")?;
+    c.execute("UPDATE vpn_keys SET panel_last_activity_at=NULL", [])?;
+    item["traffic"] = json!({"up":55,"down":20,"lastOnline":1});
+    let checked = now() + 1;
+    apply_page(&mut c, 1, checked, &[item.clone()])?;
+    assert_eq!(api::owned(&c, uid, 1)?["panel_last_activity_at"], checked);
     item["subId"] = json!("other");
     item["traffic"]["down"] = json!(820);
     apply_page(&mut c, 1, now(), &[item])?;
-    assert_eq!(api::owned(&c, uid, 1)?["traffic_used"], 370);
+    assert_eq!(api::owned(&c, uid, 1)?["traffic_used"], 375);
     Ok(())
 }

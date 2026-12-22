@@ -48,6 +48,10 @@ pub fn init(c: &mut Connection, cfg: &config::Config) -> Result<String> {
         }
         set(&tx, "wtpn_edition", mode)?;
     }
+    if cfg.free() {
+        tx.execute_batch("INSERT OR IGNORE INTO settings(key,value) VALUES
+            ('account_cleanup_enabled','0'),('account_cleanup_days','30'),('account_cleanup_interval','1');")?;
+    }
     let mut ns = setting(&tx, "client_namespace")?;
     if ns.is_empty() {
         ns = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
@@ -125,13 +129,27 @@ pub fn allowed(cmd: &str) -> bool {
             b,
             "srvname" | "connection" | "capacity" | "panel" | "server" | "servername"
         ),
+        "admin_cleanup" => matches!(b, "open" | "preview" | "journal"),
         "admin_flag" => matches!(b, "1" | "2" | "18"),
         "admin_cfg" => {
             matches!(b, "" | "list" | "check" | "sync")
                 || matches!(b, "open" | "set" | "save")
                     && matches!(
                         parts.next(),
-                        Some("0" | "1" | "8" | "9" | "11" | "12" | "13" | "19" | "20" | "21")
+                        Some(
+                            "0" | "1"
+                                | "4"
+                                | "5"
+                                | "6"
+                                | "8"
+                                | "9"
+                                | "11"
+                                | "12"
+                                | "13"
+                                | "19"
+                                | "20"
+                                | "21"
+                        )
                     )
         }
         "admin_panel"

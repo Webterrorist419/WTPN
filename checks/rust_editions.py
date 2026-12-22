@@ -334,6 +334,26 @@ def telegram(root,authenticated):
                 assert not db.execute("SELECT 1 FROM rust_detached_keys WHERE key_id=1").fetchone()
                 assert not db.execute("PRAGMA foreign_key_check").fetchall()
             print("FREE active key protected, detached key confirmation, cancel and delete passed")
+            assert "admin_cleanup:open" in screen(53,1,"admin_bot_settings")[1]
+            text,buttons=screen(54,1,"admin_cleanup:open")
+            assert "Выключена" in text and "бессрочных" in text and "30 сут." in buttons["admin_cfg:open:5"]["text"]
+            assert "admin_cfg:set:4:1" in screen(55,1,"admin_cfg:open:4")[1]
+            screen(56,1,"admin_cfg:set:4:1")
+            assert "Включена" in screen(57,1,"admin_cleanup:open")[0]
+            screen(58,1,"admin_cfg:set:4:0")
+            for i,field,value in [(59,5,"45"),(61,6,"2")]:
+                assert "admin_cleanup:open" in screen(i,1,f"admin_cfg:open:{field}")[1]
+                assert "Сохранено" in message(i+1,value)["text"]
+            with sqlite3.connect(dbfile) as db:
+                candidate=db.execute("INSERT INTO users(telegram_id,last_activity_at) VALUES(9045,unixepoch()-46*86400)").lastrowid
+                recent=db.execute("INSERT INTO users(telegram_id,last_activity_at) VALUES(9031,unixepoch()-31*86400)").lastrowid
+            preview=screen(63,1,"admin_cleanup:preview")[0]
+            assert f"ID {candidate} ·" in preview and f"ID {recent} ·" not in preview,preview
+            assert "Журнал очистки" in screen(64,1,"admin_cleanup:journal")[0]
+            with sqlite3.connect(dbfile) as db:
+                assert db.execute("SELECT COUNT(*) FROM users WHERE id IN (?,?)",(candidate,recent)).fetchone()==(2,)
+                assert db.execute("SELECT value FROM settings WHERE key='account_cleanup_interval'").fetchone()==("2",)
+            print("FREE cleanup menu, opt-in, interval, 45-day cutoff and read-only preview passed")
         # A local SMTP fixture accepts only the requested test while ordinary mail is disabled.
         with sqlite3.connect(dbfile) as db:
             opts.update(enabled=False,tls="mock",port=smtp.server_address[1])

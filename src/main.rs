@@ -316,7 +316,18 @@ async fn main() -> Result<()> {
         telegram::identify(&app)
             .await
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
-        if !app.cfg.free() {
+        if app.cfg.free() {
+            // Recover temporary FREE cleanup locks left by an interrupted sweep.
+            db::run(&app.db, |c| {
+                c.execute(
+                    "UPDATE users SET deletion_pending=0,auto_deletion_pending=0
+                    WHERE auto_deletion_pending=1 AND is_banned=0",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await?;
+        } else {
             provider::start(app.clone()).await?;
         }
         tokio::spawn(telegram::listen(app.clone()));
