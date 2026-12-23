@@ -473,7 +473,7 @@ async fn user_action(
 ) -> Result<Value> {
     if cmd == "free" && app.cfg.free() {
         return match edition::get(app, uid).await {
-            Ok(k) => key_card(app, uid, n(&k["id"])).await,
+            Ok(_) => render(app, uid, "main", json!({})).await,
             Err(e) => Ok(page(
                 match e.downcast_ref::<Fault>().map(|x| x.0) {
                     Some("issue_disabled") => "Выдача приостановлена.",
@@ -482,7 +482,7 @@ async fn user_action(
                     }
                     _ => "Сервер временно недоступен. Повторите попытку позже.",
                 },
-                vec![vec![home(app)]],
+                vec![vec![btn("🔑 Получить подписку", "free")], vec![home(app)]],
             )),
         };
     }

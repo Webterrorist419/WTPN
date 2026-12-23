@@ -297,7 +297,9 @@ async fn remove_server(
     args: &[&str],
     prev: &Value,
 ) -> Result<Value> {
-    let confirm = args[1] == "drop";
+    let force = args[1] == "force";
+    let force_confirm = args[1] == "force_confirm";
+    let confirm = matches!(args[1], "drop" | "force");
     let card = format!("admin_server:{sid}");
     let reply =
         |text: &str, back: &str| page(text, vec![vec![btn("⬅️ Назад", back), telegram::home(app)]]);
@@ -306,7 +308,7 @@ async fn remove_server(
         return Ok(reply(stale, "admin_servers"));
     }
     let expected = prev["remove"].clone();
-    let (srv, revision, count, busy, removed) = db::run(&app.db, move |c| {
+    let (srv, revision, keys, count, busy) = db::run(&app.db, move |c| {
         let tx = c.transaction()?;
         let srv = one(&tx, "SELECT * FROM servers WHERE id=?", [sid])?;
         let keys=rows(&tx,"SELECT id,user_id,panel_email,sub_id FROM vpn_keys WHERE server_id=? ORDER BY id",[sid])?;
@@ -318,9 +320,87 @@ async fn remove_server(
                     AND a.kind LIKE 'key.%' AND a.result_json IS NULL AND json_extract(a.request_json,'$.inputs.key_id')=k.id)
                 OR EXISTS(SELECT 1 FROM rust_key_sync s WHERE s.key_id=k.id AND s.reset_stage='admin-remove')
             ) LIMIT 1",[sid])?.is_null();
-        let remove = confirm && !srv.is_null() && expected == revision && !busy;
-        if remove {
-            server_keys::detach(&tx,sid,count)?;
+        Ok((srv, revision, keys, count, busy))
+    })
+    .await?;
+    if srv.is_null() {
+        return Ok(reply("Сервер уже удалён.", "admin_servers"));
+    }
+    let name = html(s(&srv["name"]));
+    if force_confirm {
+        let proof = token(12);
+        remember(
+            app,
+            chat,
+            json!({"remove":revision,"sid":sid,"proof":proof}),
+        )
+        .await;
+        return Ok(page(
+            &format!(
+                "Принудительно удалить сервер «{name}»? Сервер и локальные привязки будут удалены без запросов к 3x-ui. Оставшиеся на панели клиенты могут продолжить работать."
+            ),
+            vec![
+                vec![btn(
+                    "Принудительно удалить",
+                    &format!("admin_sync:force_confirm:{sid}"),
+                )],
+                vec![btn("Отмена", &card)],
+            ],
+        ));
+    }
+    if !force && busy {
+        return Ok(reply(
+            "На сервере есть незавершённые операции с ключами. Дождитесь их завершения и повторите удаление.",
+            &card,
+        ));
+    }
+    if confirm && expected != revision {
+        return Ok(reply(stale, &card));
+    }
+    if confirm {
+        if !force && count > 0 {
+            let panel = match Panel::connect(app, panel::server(app, sid).await?).await {
+                Ok(panel) => panel,
+                Err(_) => {
+                    return Ok(page(
+                        &format!(
+                            "Не удалось подключиться к панели 3x-ui. Сервер «{name}» не удалён."
+                        ),
+                        vec![
+                            vec![btn(
+                                "Принудительно удалить",
+                                &format!("admin_sync:force_confirm:{sid}"),
+                            )],
+                            vec![btn("Отмена", &card)],
+                        ],
+                    ));
+                }
+            };
+            for key in &keys {
+                let email = s(&key["panel_email"]);
+                let sub = s(&key["sub_id"]);
+                if email.is_empty() {
+                    continue;
+                }
+                if let Err(_) = panel.remove(&email, &sub).await {
+                    return Ok(page(
+                        &format!(
+                            "Не удалось удалить сервер обычным способом: ошибка API панели 3x-ui. Сервер «{name}» не удалён."
+                        ),
+                        vec![
+                            vec![btn(
+                                "Принудительно удалить",
+                                &format!("admin_sync:force_confirm:{sid}"),
+                            )],
+                            vec![btn("Отмена", &card)],
+                        ],
+                    ));
+                }
+            }
+        }
+        let removed = db::run(&app.db, move |c| {
+            let tx = c.transaction()?;
+            server_keys::detach(&tx, sid, count)?;
             tx.execute(
                 "DELETE FROM panel_identity_renames WHERE server_id=? AND state='done'",
                 [sid],
@@ -330,30 +410,22 @@ async fn remove_server(
                 STALE,
             )?;
             tx.commit()?;
+            Ok(true)
+        })
+        .await?;
+        if removed {
+            return Ok(reply(
+                &format!(
+                    "✅ Сервер «{name}» удалён из бота. Отвязано ключей — {count}. Подписки и платежи сохранены.{}",
+                    if force {
+                        " Принудительное удаление выполнено без запросов к панели 3x-ui. Оставшиеся на панели клиенты могут продолжить работать."
+                    } else {
+                        " Привязанные клиенты удалены через API панели 3x-ui."
+                    }
+                ),
+                "admin_servers",
+            ));
         }
-        Ok((srv, revision, count, busy, remove))
-    })
-    .await?;
-    if srv.is_null() {
-        return Ok(reply("Сервер уже удалён.", "admin_servers"));
-    }
-    let name = html(s(&srv["name"]));
-    if removed {
-        return Ok(reply(
-            &format!(
-                "✅ Сервер «{name}» удалён из бота. Отвязано ключей — {count}. Подписки и платежи сохранены. Клиенты на старой панели 3x-ui не удалены."
-            ),
-            "admin_servers",
-        ));
-    }
-    if busy {
-        return Ok(reply(
-            "На сервере есть незавершённые операции с ключами. Дождитесь их завершения и повторите удаление.",
-            &card,
-        ));
-    }
-    if confirm {
-        return Ok(reply(stale, &card));
     }
     let proof = token(12);
     remember(
@@ -375,6 +447,10 @@ async fn remove_server(
             vec![btn(
                 "🗑 Да, удалить сервер",
                 &format!("admin_sync:drop:{sid}:{proof}"),
+            )],
+            vec![btn(
+                "Принудительно удалить",
+                &format!("admin_sync:force:{sid}:{proof}"),
             )],
             vec![btn("Отмена", &card)],
         ],
@@ -430,7 +506,9 @@ pub async fn handle(app: &App, chat: i64, args: &[&str], prev: &Value) -> Result
             }
             text
         }
-        "remove" | "drop" => return remove_server(app, chat, sid, args, prev).await,
+        "remove" | "drop" | "force" | "force_confirm" => {
+            return remove_server(app, chat, sid, args, prev).await;
+        }
         "pull" | "push" | "orphan" | "missing" => {
             let mut plan = preview(app, sid, op).await?;
             let list = plan["items"].as_array().unwrap();

@@ -707,7 +707,6 @@ async fn dispatch(
                 buttons.push(line("📱 Устройства и сроки","admin_limits"));
                 buttons.push(line("🔔 Уведомления","admin_notifications"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.5"),"admin_edit_texts"));
-                buttons.push(line("⚙️ Параметры Telegram","admin_telegram"));
                 buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.3"),"admin_backup"));
             },

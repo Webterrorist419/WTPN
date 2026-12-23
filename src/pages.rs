@@ -652,7 +652,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     let mut kb: Vec<_> = keyboard.into_values().collect();
     if app.cfg.free() && view == "main" {
-        kb = edition::main_menu(app, c)?;
+        kb = edition::main_menu(app, c, uid)?;
     }
     if app.cfg.free() && view == "my_keys_empty" {
         return Ok(page(

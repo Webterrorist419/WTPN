@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.2.4
+default_release=rust-v0.2.5
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -841,7 +841,16 @@ for _ in {1..60}; do
         fi
         trap - ERR
         if [[ $mode == --apply-web || $action == restore-db || $action == upgrade ]]; then
-            runuser -u "$account" -- "./$prefix" --publish-menu || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
+            published=no
+            for _ in {1..12}; do
+                if runuser -u "$account" -- "./$prefix" --publish-menu; then
+                    published=yes
+                    break
+                fi
+                systemctl is-active --quiet "$unit" || break
+                sleep 1
+            done
+            [[ $published == yes ]] || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
         fi
         printf 'Служба %s запущена. Порт %s\n' "$unit" "$port"
         exit 0

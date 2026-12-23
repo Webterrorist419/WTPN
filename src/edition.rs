@@ -376,16 +376,18 @@ pub fn schedule(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn main_menu(app: &App, c: &Connection) -> Result<Vec<Vec<Value>>> {
-    let mut kb = vec![
-        vec![btn("🔑 Получить подписку", "free")],
-        vec![
-            btn("📱 Моя подписка", "cmd_my_keys"),
-            btn("❓ Справка", "cmd_help"),
-        ],
-    ];
-    kb[0][0]["style"] = json!("success");
-    kb[1][0]["style"] = json!("primary");
+pub fn main_menu(app: &App, c: &Connection, uid: i64) -> Result<Vec<Vec<Value>>> {
+    let mut kb = vec![];
+    let owned = !one(c, "SELECT id FROM vpn_keys WHERE user_id=?", [uid])?.is_null();
+    if !owned {
+        kb.push(vec![btn("🔑 Получить подписку", "free")]);
+        kb.last_mut().unwrap()[0]["style"] = json!("success");
+    }
+    kb.push(vec![
+        btn("📱 Моя подписка", "cmd_my_keys"),
+        btn("❓ Справка", "cmd_help"),
+    ]);
+    kb.last_mut().unwrap()[0]["style"] = json!("primary");
     let d = donation(c)?;
     if d["enabled"] == true {
         kb.push(vec![json!({"text":d["title"],"url":d["url"]})]);
@@ -526,7 +528,7 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
  title.push_str("⚙️ Бесплатная подписка\nНоль снимает лимит или отключает таймер. Срок и трафик применяются к новым подпискам.\nСерверы и инбаунды настраиваются в группе №1.");
  for (k,name) in [("free_enabled","Выдача"),("free_auto","Автопродление"),("maintenance","Техработы")]{
  kb.push(vec![btn(&format!("{} {name}",if num(&tx,k)?==1{"🟢"}else{"⚪"}),&format!("admin_free:toggle:{k}"))]);}
- kb.push(vec![btn("🖥 Серверы и инбаунды","admin_servers"),btn("📱 Режим устройств","admin_cfg:open:0")]);
+ kb.push(vec![btn("📱 Режим устройств","admin_cfg:open:0")]);
  }
  for (k,label) in fields{let v=if k.starts_with("free_"){setting(&tx,k)?}else if k.starts_with("donate_"){String::new()}else{let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[tid])?;t[k].as_str().map(str::to_owned).unwrap_or_else(||t[k].to_string())};
  kb.push(vec![btn(&format!("✏️ {label}  {v}"),&format!("{area}:edit:{k}"))]);}
