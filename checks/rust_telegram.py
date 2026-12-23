@@ -475,13 +475,14 @@ def run(executable, fixture):
                                        "admin_codes:coupon", "admin_panel", "cmd_back_main"]
             _, settings = screen(4, 1, "admin_bot_settings")
             assert "admin_email:config" in settings and len(settings) <= 11
+            assert "admin_telegram" not in settings
             assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
             assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
             assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]
             fields, switches = {22}, set()
             for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_telegram",
                                          "admin_cleanup:open","admin_ref_options","admin_coupons_auto","admin_addons"]):
-                if i < 5:
+                if i < 3 or i == 4:
                     assert section in settings
                 _, actions = screen(751+i, 1, section)
                 assert len(actions) <= 10
