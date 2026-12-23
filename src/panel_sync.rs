@@ -382,7 +382,7 @@ async fn remove_server(
                 if email.is_empty() {
                     continue;
                 }
-                if let Err(_) = panel.remove(&email, &sub).await {
+                if panel.remove(email, sub).await.is_err() {
                     return Ok(page(
                         &format!(
                             "Не удалось удалить сервер обычным способом: ошибка API панели 3x-ui. Сервер «{name}» не удалён."
