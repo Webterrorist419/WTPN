@@ -2,9 +2,11 @@
 
 **Автор исходного проекта — [plushkin](https://github.com/plushkinv).**
 
-[Скачать WTPN 0.2.4 для Linux x86-64 и SHA-256](https://github.com/Webterrorist419/WTPN/releases/tag/rust-v0.2.4) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
+[Скачать WTPN 0.2.6 для Linux x86-64 и SHA-256](https://github.com/Webterrorist419/WTPN/releases/tag/rust-v0.2.6) · [Установка, обновление, настройки, диагностика и откат](RUST.md)
 
 Ветка `rust-port` содержит сервер на Rust. Один исполняемый файл обслуживает Telegram-бота, сайт, Mini App, SQLite, 3x-ui и платежи. Интерфейс и 15 переводов встроены в сборку. Администрирование ведётся по-русски. Python, Node.js и инструменты сборки на сервере не требуются.
+
+Выпуск 0.2.6 собран на базе стабильной версии 0.2.4. В Telegram Mini App обеих редакций обновлены светлая и тёмная палитры в стиле Kelvorian. Сайт сохраняет прежние цвета.
 
 ### Две редакции в одной сборке
 
@@ -31,10 +33,10 @@
 
 ### Установка одной командой
 
-На Debian или Ubuntu x86-64 с systemd запустите [установщик с русским меню](install.sh). По умолчанию устанавливается стабильная версия WTPN 0.2.4.
+На Debian или Ubuntu x86-64 с systemd запустите [установщик с русским меню](install.sh). По умолчанию устанавливается стабильная версия WTPN 0.2.6.
 
 ```bash
-sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/rust-v0.2.4/install.sh); exec bash -c "$script"'
+sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/rust-v0.2.6/install.sh); exec bash -c "$script"'
 ```
 
 Если вы вошли как root, уберите `sudo`. Выберите **1 — Установить экземпляр**, выберите редакцию, введите имя и нажмите **Enter** на вопрос о теге. Установщик скачает готовую сборку, проверит SHA-256 и настроит автозапуск. Ввод токена скрыт. Скрипт выполняется в памяти. Для повторного запуска используйте ту же команду из любого каталога.
@@ -91,7 +93,7 @@ sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webt
 При проверке миграции возьмите копию данных без рабочих ключей интеграций. Старые расширения Python требуют переноса. Перед переходом ознакомьтесь с [ограничениями](RUST.md#ограничения).
 
 ```bash
-tag=rust-v0.2.4
+tag=rust-v0.2.6
 archive=wtpn-x86_64-unknown-linux-musl.tar.gz
 url="https://github.com/Webterrorist419/WTPN/releases/download/$tag"
 mkdir -m 700 wtpn-test && cd wtpn-test || exit 1
