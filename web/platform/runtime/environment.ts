@@ -13,6 +13,9 @@ interface TelegramApp {
   safeAreaInset?: { top: number; right: number; bottom: number; left: number };
   contentSafeAreaInset?: { top: number; right: number; bottom: number; left: number };
   ready: () => void; expand: () => void;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
   openLink: (url: string) => void; openTelegramLink: (url: string) => void;
   openInvoice?: (url: string, closed: (status: string) => void) => void;
   onEvent: (name: string, listener: () => void) => void; offEvent: (name: string, listener: () => void) => void;
@@ -25,6 +28,7 @@ export interface Environment {
   openLink: (url: string) => void; importSubscription: (client: string, url: string, importUrl?: string) => Promise<boolean>;
   payment: (url: string, presentation?: string) => Promise<void>;
   back: (visible: boolean, listener: () => void) => () => void;
+  setChrome?: (canvas: string, surface: string) => void;
   observe?: (listener: (theme?: 'light' | 'dark') => void) => () => void;
 }
 const schemes: Record<string, (url: string) => string> = {
@@ -77,6 +81,13 @@ export function createEnvironment(hostIntegration = true): Environment {
   return {
     kind: native ? 'native' : tg ? 'telegram' : 'browser', initData: tg?.initData, native, initialTheme: tg?.colorScheme,
     copy,
+    setChrome: (canvas, surface) => {
+      if (!tg || !canvas || !surface) return;
+      // SDK versions can expose an unsupported setter that throws.
+      for (const method of ['setHeaderColor', 'setBackgroundColor', 'setBottomBarColor'] as const) {
+        try { tg[method]?.(method === 'setBackgroundColor' ? canvas : surface); } catch { /* Keep the local theme. */ }
+      }
+    },
     share: async url => {
       externalUrl(url, ['http:', 'https:']);
       if (navigator.share) { try { await navigator.share({ url }); return true; } catch { return false; } }
