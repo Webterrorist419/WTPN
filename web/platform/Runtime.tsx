@@ -109,11 +109,13 @@ export function Runtime({ environment }: { environment: Environment }) {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.colorScheme = theme;
-    if (environment.kind !== 'telegram') return;
-    root.dataset.miniTheme = theme;
-    const palette = getComputedStyle(root);
-    environment.setChrome?.(palette.getPropertyValue('--canvas').trim(), palette.getPropertyValue('--surface').trim());
-    return () => { delete root.dataset.miniTheme; };
+    if (environment.kind === 'native') return;
+    root.dataset.kelvorianTheme = theme;
+    if (environment.kind === 'telegram') {
+      const palette = getComputedStyle(root);
+      environment.setChrome?.(palette.getPropertyValue('--canvas').trim(), palette.getPropertyValue('--surface').trim());
+    }
+    return () => { delete root.dataset.kelvorianTheme; };
   }, [environment, theme]);
   useEffect(() => {
     void registerShell();
