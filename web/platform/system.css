@@ -1,5 +1,6 @@
 @import '@fontsource-variable/manrope/index.css';
 @import './themes/tokens.css';
+@import './themes/mini.css';
 body { margin: 0; }
 .system-ui { color: var(--text); background: var(--canvas); font: 500 1rem/1.5 var(--font); }
 .system-ui *, .system-ui *::before, .system-ui *::after { box-sizing: border-box; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ApiError } from './api/client';
 import { HttpApi } from './api/http';
 import type { Bootstrap, Session, UiSettings } from './api/contracts';
@@ -106,7 +106,15 @@ export function Runtime({ environment }: { environment: Environment }) {
   useEffect(() => environment.observe?.(() => {
     environmentChanged(value => value + 1);
   }), [environment]);
-  useEffect(() => { document.documentElement.style.colorScheme = theme; }, [theme]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.colorScheme = theme;
+    if (environment.kind !== 'telegram') return;
+    root.dataset.miniTheme = theme;
+    const palette = getComputedStyle(root);
+    environment.setChrome?.(palette.getPropertyValue('--canvas').trim(), palette.getPropertyValue('--surface').trim());
+    return () => { delete root.dataset.miniTheme; };
+  }, [environment, theme]);
   useEffect(() => {
     void registerShell();
     return observeUiVersion(() => setNewUi(true));
