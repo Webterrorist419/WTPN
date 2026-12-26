@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.2.7
+default_release=rust-v0.2.8
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -305,6 +305,25 @@ instance_files() {
     done
     return 1
 }
+# Match ASCII account names consistently across server locales.
+valid_instance_name() {
+    local LC_ALL=C
+    [[ ${#1} -le $2 && $1 =~ ^[a-z][a-z0-9_-]*$ ]]
+}
+normalize_install_name() {
+    local LC_ALL=C value=$1 dash
+    # UTF-8 bytes also work when the server does not have a UTF-8 locale.
+    for dash in $'\xe2\x80\x90' $'\xe2\x80\x91' $'\xe2\x80\x92' $'\xe2\x80\x93' $'\xe2\x80\x94' $'\xe2\x88\x92'; do
+        value=${value//"$dash"/-}
+    done
+    value=${value//$'\xc2\xa0'/ }
+    value=${value//$'\xe2\x80\xaf'/ }
+    value=${value//$'\xe2\x80\x8b'/}
+    value=${value//$'\xef\xbb\xbf'/}
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    printf '%s' "$value"
+}
 list_instances() {
     local LC_ALL=C prefix root folder name unit service account state note
     instances=()
@@ -316,7 +335,7 @@ list_instances() {
         for folder in "$root"/*; do
             [[ -d $folder && ! -L $folder && ! -L $folder/data ]] || continue
             name=${folder##*/}
-            [[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || continue
+            valid_instance_name "$name" 24 || continue
             unit=$prefix-$name.service
             service=/etc/systemd/system/$unit
             account=wtpn-$name
@@ -495,9 +514,26 @@ WTPN_MENU
 EDITIONS
             read -rp 'Редакция > ' edition
             case $edition in 1) edition=commercial ;; 2) edition=free ;; *) continue ;; esac
-            read -rp 'Имя экземпляра > ' name
-            if [[ $edition == free ]]; then name=free-$name; fi
-            [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || { printf 'Неверное имя\n'; continue; }
+            printf 'Пример имени — ru-bot. Для возврата в меню введите 0.\n'
+            while true; do
+                read -rp 'Имя экземпляра > ' name || return 0
+                name=$(normalize_install_name "$name")
+                if [[ $name == 0 ]]; then continue 2; fi
+                if [[ -z $name ]]; then
+                    printf 'Введите непустое имя.\n'
+                    continue
+                fi
+                if [[ $edition == free ]]; then name=free-$name; fi
+                if valid_instance_name "$name" 21; then
+                    printf 'Экземпляр — %s\n' "$name"
+                    break
+                fi
+                if [[ $edition == free ]]; then
+                    printf 'Для FREE введите от 1 до 16 символов без префикса free- (a-z, 0-9, дефис и подчёркивание).\n'
+                else
+                    printf 'Начните со строчной латинской буквы. Допустимо до 21 символа (a-z, 0-9, дефис и подчёркивание).\n'
+                fi
+            done
         else
             (( ${#instances[@]} )) || continue
             read -rp 'Номер экземпляра > ' action
@@ -568,13 +604,14 @@ config=${4:-}
 # Bare names remain supported by the command line.
 prefix=
 if [[ $action == install ]]; then
-    [[ $name =~ ^[a-z][a-z0-9_-]{0,20}$ ]] || fail "Укажите имя экземпляра"
+    name=$(normalize_install_name "$name")
+    valid_instance_name "$name" 21 || fail "Имя должно начинаться с a-z и содержать до 21 символа (a-z, 0-9, дефис и подчёркивание)"
 elif [[ $name == */* ]]; then
     prefix=${name%%/*}
     name=${name#*/}
     [[ $prefix == wtpn || $prefix == yadrenovpn ]] || fail "Неизвестный каталог экземпляра"
 fi
-[[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || fail "Укажите имя экземпляра"
+valid_instance_name "$name" 24 || fail "Укажите имя экземпляра"
 if [[ -z $prefix ]]; then
     prefix=wtpn
     if [[ -e /opt/yadrenovpn/$name || -e /etc/systemd/system/yadrenovpn-$name.service ]]; then
