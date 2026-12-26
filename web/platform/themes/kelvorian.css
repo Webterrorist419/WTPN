@@ -1,0 +1,67 @@
+/* Kelvorian palette for the website and Telegram Mini App. */
+@layer base {
+  html[data-kelvorian-theme="dark"] {
+    --kelvorian-bg: #0b0b0b;
+    --kelvorian-panel: #11100d;
+    --kelvorian-raised: #1b1811;
+    --kelvorian-strong: #292211;
+    --kelvorian-on-strong: #f0cc7e;
+    --kelvorian-fg: #e4bf70;
+    --kelvorian-muted: #d0aa5a;
+    --kelvorian-faint: #bf984d;
+    --kelvorian-gold: #f4d899;
+    --kelvorian-border: #4b391a;
+  }
+  html[data-kelvorian-theme="light"] {
+    --kelvorian-bg: #fffaf0;
+    --kelvorian-panel: #fffdf7;
+    --kelvorian-raised: #faf0da;
+    --kelvorian-strong: #f2e3bf;
+    --kelvorian-on-strong: #80550b;
+    --kelvorian-fg: #80550b;
+    --kelvorian-muted: #80550b;
+    --kelvorian-faint: #8a6114;
+    --kelvorian-gold: #976612;
+    --kelvorian-border: #d8bc7c;
+  }
+  html[data-kelvorian-theme], html[data-kelvorian-theme] :is(.app, .system-ui) {
+    --canvas: var(--kelvorian-bg);
+    --surface: var(--kelvorian-panel);
+    --surface-soft: var(--kelvorian-raised);
+    --text: var(--kelvorian-fg);
+    --muted: var(--kelvorian-muted);
+    --line: var(--kelvorian-border);
+    --accent: var(--kelvorian-gold);
+    --accent-hover: var(--kelvorian-fg);
+    --on-accent: var(--kelvorian-bg);
+    --tint: var(--kelvorian-raised);
+    --hero: var(--kelvorian-panel);
+    --warning: var(--kelvorian-gold);
+    --warning-tint: var(--kelvorian-raised);
+    --danger: var(--kelvorian-fg);
+    --focus: var(--kelvorian-fg);
+    accent-color: var(--text);
+  }
+  html[data-kelvorian-theme] { background: var(--canvas); color: var(--text); }
+  html[data-kelvorian-theme] :is(.app, .system-ui) :is(.button--primary, .nav-link.is-active) {
+    background: var(--kelvorian-strong);
+    color: var(--kelvorian-on-strong);
+  }
+  html[data-kelvorian-theme] :is(.app, .system-ui) .button--primary:hover {
+    border-color: var(--kelvorian-faint);
+  }
+  html[data-kelvorian-theme] :is(.app, .system-ui) .button--secondary {
+    background: transparent;
+  }
+  html[data-kelvorian-theme] :is(.app, .system-ui) .button--secondary:hover {
+    background: var(--kelvorian-strong);
+  }
+  html[data-kelvorian-theme] .app .form-field :is(input, select, textarea) {
+    background: var(--canvas);
+    color: var(--text);
+    caret-color: var(--accent);
+  }
+  html[data-kelvorian-theme] .app ::placeholder { color: var(--kelvorian-faint); opacity: 1; }
+  html[data-kelvorian-theme] .app .dialog::backdrop { background: #0b0b0b85; }
+  html[data-kelvorian-theme] ::selection { background: #382a11; color: #f4d899; }
+}
