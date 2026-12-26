@@ -45,13 +45,46 @@ def main():
                                   text=True, capture_output=True, check=True, timeout=10)
         # Exercise the actual menu without starting a bot or contacting an issuer.
         original = code
-        code = code[:code.index("run_action() {")] + """
+        menu_only = code = code[:code.index("run_action() {")] + """
 run_action(){ printf 'ACTION %s\\n' "$*"; }
 """ + code[code.index("instance_service() {"):]
         setup = run("1\n1\nnewbot\n\nru\n123\n\n123:test\nen.example.org\n3\n192.0.2.1\n2001:db8::1\nadmin@example.org\nДА\n2\n0\n")
         assert "ACTION web wtpn/newbot en.example.org acme admin@example.org --accept-tos 192.0.2.1 2001:db8::1" in setup.stdout, setup
         free = run("1\n2\nqa\n\nru\n123\n\n321:qa\n\n2\n0\n")
         assert "ACTION install free-qa" in free.stdout
+        # Pasted input may include a non-ASCII hyphen, invisible padding or CR.
+        def install(edition, typed):
+            return run(f"1\n{edition}\n{typed}\n\nru\n123\n\n321:qa\n\n2\n0\n").stdout
+        for locale in ("C", "C.UTF-8"):
+            env["LC_ALL"] = locale
+            for typed in ("ru-bot", "ru\u2011bot", "\ufeffru\u2013bot\u00a0", "ru\u2212bot\r", " ru-bot\u200b "):
+                assert "ACTION install free-ru-bot " in install(2, typed)
+                assert "ACTION install ru-bot " in install(1, typed)
+        env.pop("LC_ALL")
+        for edition, limit in ((1, 21), (2, 16)):
+            prefix = "free-" if edition == 2 else ""
+            for invalid in ("", "  ", "../bad", "ru bot", "ru/bot", "я", "x" * (limit + 1)):
+                retry = install(edition, invalid + "\nru-bot")
+                assert f"ACTION install {prefix}ru-bot " in retry
+                assert retry.count("ACTION install ") == 1
+            assert f"ACTION install {prefix}{'x' * limit} " in install(edition, "x" * limit)
+        assert "ACTION install" not in run("1\n2\n../bad\n0\n0\n").stdout
+        # The same name must be selectable and forwarded unchanged on upgrade.
+        folder = base / "opt/wtpn/free-ru-bot"
+        folder.mkdir()
+        config = folder / "rust-config.json"
+        config.write_text('{"edition":"free"}')
+        unit = units / "wtpn-free-ru-bot.service"
+        unit.write_text(f"User=wtpn-free-ru-bot\nWorkingDirectory={folder}\nExecStart={folder}/wtpn\n")
+        assert "ACTION upgrade wtpn/free-ru-bot " in run("9\n3\n\n0\n").stdout
+        code = original
+        assert "free-ru-bot" in run("5\n3\n0\n").stdout
+        assert "restart wtpn-free-ru-bot.service" in log.read_text()
+        unit.unlink()
+        config.unlink()
+        folder.rmdir()
+        print("FREE and commercial names, pasted separators, retry, limits, restart and upgrade passed")
+        code = menu_only
         change = run("7\n1\nen.example.org\n2\n-\n2001:db8::2\n/fullchain.pem\n/key.pem\n0\n")
         assert "ACTION web wtpn/alpha en.example.org pem /fullchain.pem /key.pem - 2001:db8::2" in change.stdout, change
         assert "ACTION web" not in run("7\n1\n\n0\n").stdout
