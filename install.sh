@@ -708,6 +708,22 @@ exec 9>/run/yadrenovpn-install.lock
 flock -n 9 || fail "Уже запущен установщик"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+rotate_upgrade_snapshots(){
+    local old latest
+    [[ ! -L $previous && $(realpath -e "$previous") == "$previous" ]] || return 1
+    read -r latest < "$previous/LAST" || return 1
+    [[ $snapshot == "$previous/$latest" && -s $snapshot/data/vpn_bot.db && -s $snapshot/service ]] || return 1
+    # Only successful Rust upgrades opt into rotation. Never prune migration or restore points.
+    [[ ! -e $snapshot/config.py && -f $snapshot/rust-config.json ]] || return 0
+    touch "$snapshot/.automatic-upgrade" || return 1
+    for old in "$previous"/snapshot-????????; do
+        [[ ${old##*/} =~ ^snapshot-[A-Za-z0-9]{8}$ ]] || continue
+        [[ -d $old && ! -L $old && ! $old -ef $snapshot ]] || continue
+        [[ -f $old/.automatic-upgrade && ! -L $old/.automatic-upgrade && -s $old/service && -s $old/data/vpn_bot.db ]] || continue
+        awk -v p="$old" '$5==p || index($5,p"/")==1 {exit 1}' /proc/self/mountinfo || continue
+        rm -rf --one-file-system -- "$old" || return 1
+    done
+}
 restore(){
     local saved=$1
     [[ -s $saved/service && -s $saved/data/vpn_bot.db ]] || fail "Резервная копия неполна"
@@ -888,6 +904,9 @@ for _ in {1..60}; do
                 sleep 1
             done
             [[ $published == yes ]] || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
+        fi
+        if [[ $action == upgrade ]] && systemctl is-active --quiet "$unit"; then
+            rotate_upgrade_snapshots || printf 'Не удалось очистить старые снимки обновлений.\n' >&2
         fi
         printf 'Служба %s запущена. Порт %s\n' "$unit" "$port"
         exit 0
