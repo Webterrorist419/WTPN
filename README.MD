@@ -36,7 +36,7 @@
 На Debian или Ubuntu x86-64 с systemd запустите [установщик с русским меню](install.sh). По умолчанию устанавливается стабильная версия WTPN 0.2.8.
 
 ```bash
-sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/rust-v0.2.8/install.sh); exec bash -c "$script"'
+sudo bash -c 'set -e; script=$(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/WTPN/70ba6a5ac13e950d09bea58721c3563e152d22a4/install.sh); exec bash -c "$script"'
 ```
 
 Если вы вошли как root, уберите `sudo`. Выберите **1 — Установить экземпляр**, выберите редакцию, введите имя и нажмите **Enter** на вопрос о теге. Установщик скачает готовую сборку, проверит SHA-256 и настроит автозапуск. Ввод токена скрыт. Скрипт выполняется в памяти. Для повторного запуска используйте ту же команду из любого каталога.
