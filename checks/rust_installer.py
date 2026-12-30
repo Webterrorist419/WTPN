@@ -43,12 +43,62 @@ def main():
         def run(inputs):
             return subprocess.run(["bash","-c",code], env=env, input=inputs, cwd=tmp,
                                   text=True, capture_output=True, check=True, timeout=10)
+        # Exercise repository setup without changing the host package manager.
+        repo_test = code.split("# END native HTTPS helpers")[0].replace("/var/backups", tmp+"/var/backups")
+        (base/"etc/apt/sources.list.d").mkdir(parents=True)
+        (base/"etc/apt/preferences.d").mkdir()
+        (base/"etc/nginx").mkdir()
+        main = base/"etc/nginx/nginx.conf"
+        main.write_text("include sites-enabled/*;\n")
+        repo_test += """
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+tls_mode=acme
+curl(){ :; }
+gpg(){
+    if [[ $* == *--show-keys* ]]; then
+        echo 'pub:::::::::'
+        echo "fpr:::::::::$TEST_KEY:"
+    else
+        touch "$work/nginx.gpg"
+    fi
+}
+apt-get(){
+    echo "$*" >>"$LOG"
+    if [[ $1 == -s ]]; then
+        echo "Remv $TEST_REMOVE [1.0]"
+    elif [[ $* == *nginx=1.99* ]]; then
+        echo replacement > "$TEST_MAIN"
+    fi
+}
+apt-cache(){
+    echo "nginx | 1.0 | https://mirror.invalid/ubuntu noble"
+    echo "nginx | 1.99 | $repo $codename/nginx amd64 Packages"
+    echo "nginx | 1.98 | $repo $codename/nginx amd64 Packages"
+}
+dpkg-query(){ echo 1.0; }
+nginx_official
+"""
+        for distro, release in [("debian","bookworm"),("ubuntu","noble")]:
+            (base/"etc/os-release").write_text(f"ID={distro}\nVERSION_CODENAME={release}\n")
+            for key, removal, ok in [("wrong","nginx-common",False),("valid","libnginx-mod-test",False),
+                                     ("valid","nginx-common",True)]:
+                log.write_text("")
+                fingerprint = "8540A6F18833A80E9C1653A42FD21310B49F6B46" if key=="valid" else "BAD"
+                result = subprocess.run(["bash","-c",repo_test], cwd=tmp, capture_output=True, text=True, timeout=10,
+                    env=dict(env, TMPDIR=tmp, TEST_MAIN=str(main), TEST_REMOVE=removal, TEST_KEY=fingerprint))
+                assert (result.returncode==0)==ok, result
+                assert ("--force-confold nginx=1.99" in log.read_text())==ok
+                assert main.read_text()=="include sites-enabled/*;\n"
+            source = (base/"etc/apt/sources.list.d/wtpn-nginx.list").read_text()
+            assert f"https://nginx.org/packages/mainline/{distro} {release} nginx" in source and "signed-by=" in source
+        print("Signed upstream package selection, removal guard and nginx.conf preservation passed")
         # Exercise the actual menu without starting a bot or contacting an issuer.
         original = code
         menu_only = code = code[:code.index("run_action() {")] + """
 run_action(){ printf 'ACTION %s\\n' "$*"; }
 """ + code[code.index("instance_service() {"):]
-        setup = run("1\n1\nnewbot\n\nru\n123\n\n123:test\nen.example.org\n3\n192.0.2.1\n2001:db8::1\nadmin@example.org\nДА\n2\n0\n")
+        setup = run("1\n1\nnewbot\n\nru\n123\n\n123:test\nen.example.org\n\n192.0.2.1\n2001:db8::1\nadmin@example.org\nДА\n2\n0\n")
         assert "ACTION web wtpn/newbot en.example.org acme admin@example.org --accept-tos 192.0.2.1 2001:db8::1" in setup.stdout, setup
         free = run("1\n2\nqa\n\nru\n123\n\n321:qa\n\n2\n0\n")
         assert "ACTION install free-qa" in free.stdout
@@ -88,7 +138,13 @@ run_action(){ printf 'ACTION %s\\n' "$*"; }
         change = run("7\n1\nen.example.org\n2\n-\n2001:db8::2\n/fullchain.pem\n/key.pem\n0\n")
         assert "ACTION web wtpn/alpha en.example.org pem /fullchain.pem /key.pem - 2001:db8::2" in change.stdout, change
         assert "ACTION web" not in run("7\n1\n\n0\n").stdout
-        assert "ACTION web wtpn/alpha en.example.org external" in run("7\n1\nen.example.org\n1\n0\n").stdout
+        repair = run("7\n1\nen.example.org\n1\n\n-\nadmin@example.org\nДА\n0\n")
+        assert "ACTION web wtpn/alpha en.example.org acme admin@example.org --accept-tos * -" in repair.stdout
+        assert "ACTION web" not in run("7\n1\nen.example.org\n3\n0\n0\n").stdout
+        assert "ACTION web wtpn/alpha en.example.org external" in run("7\n1\nen.example.org\n3\nДА\n0\n").stdout
+        (base/"opt/wtpn/alpha/rust-config.json").write_text('{"web_origin":"https://en.example.org"}')
+        assert "нет конфига nginx WTPN" in run("0\n").stdout
+        assert "ACTION web" not in run("7\n1\nen.example.org\n\n\n-\nadmin@example.org\nнет\n0\n").stdout
         print("Website IP prompts on install and reconfiguration passed")
         code = original
         result = run("5\n2\n12\n1\nwrong\n13\nno\n0\n")

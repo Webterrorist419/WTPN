@@ -47,7 +47,10 @@ http {
     access_log off;
     server {
         listen 127.0.0.1:$port;
-        location /health { return 200 "\$http_host / \$http_x_forwarded_proto / \$http_x_forwarded_for"; }
+        location /headers { return 200 "\$http_host / \$http_x_forwarded_proto / \$http_x_forwarded_for"; }
+        location /health { return 200 '{"ready":true}'; }
+        location /api/v1/bootstrap { return 200 '{"api_version":1}'; }
+        location /api/v1/ui/settings { return 200 '{"language":"ru"}'; }
     }
     include $work/vhost.conf;
 }
@@ -63,6 +66,20 @@ sed -i "/include .*vhost.conf/i\    include $work/default.conf;" "$work/nginx.co
 for phase in acme pem; do
     if [[ $phase == acme ]]; then proxy_config; else proxy_config "$work/cert" "$work/key"; fi |
         sed -e 's/:80;/:34269;/' -e 's/:443 ssl;/:34270 ssl;/' > "$work/vhost.conf"
+    # A valid main config is not enough if conf.d/*.conf is not included.
+    (
+        # reload_proxy calls the wrappers below from the sourced installer.
+        # shellcheck disable=SC2329
+        nginx(){ command nginx -c "$work/nginx.conf" -p "$work" "$@"; }
+        # shellcheck disable=SC2329
+        systemctl(){ :; }
+        proxy=$work/vhost.conf
+        reload_proxy
+        proxy=$work/ignored.conf
+        cp "$work/vhost.conf" "$proxy"
+        if reload_proxy 2>"$work/ignored.log"; then exit 1; fi
+        grep -q 'ignored.conf' "$work/ignored.log"
+    )
     nginx -t -c "$work/nginx.conf" -p "$work"
     nginx -c "$work/nginx.conf" -p "$work" &
     pid=$!
@@ -74,10 +91,11 @@ for phase in acme pem; do
         source=test.invalid
     fi
     if [[ $phase == pem ]]; then
+        verify_cabinet 34270
         for ipaddr in "${probes[@]}"; do
             status=$(curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -sS --cacert "$work/cert" -H 'Host: unrelated.invalid' -o /dev/null -w '%{http_code}' https://test.invalid:34270/health)
             [[ $status == 421 ]]
-            curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -fs --cacert "$work/cert" -H 'X-Forwarded-For: 192.0.2.1' https://test.invalid:34270/health | grep -Fxq 'test.invalid / https / '
+            curl --max-time 5 --resolve "test.invalid:34270:$ipaddr" --noproxy '*' -fs --cacert "$work/cert" -H 'X-Forwarded-For: 192.0.2.1' https://test.invalid:34270/headers | grep -Fxq 'test.invalid / https / '
         done
     fi
     kill -QUIT "$pid"

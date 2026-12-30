@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.3.0
+default_release=rust-v0.3.1
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -85,10 +85,10 @@ probe_site(){
                 -o "$work/check-response" -w '%{http_code}' "$scheme://$source:$number/$path" 2>/dev/null) || status=000
             if [[ $status == 200 ]]; then
                 body=$(head -c 8192 "$work/check-response")
-                if [[ $scheme == http && $body == "$expected" ]] || [[ $scheme == https && $body == *'"ready":true'* ]]; then break; fi
+                if [[ $scheme == http && $body == "$expected" ]] || [[ $scheme == https && -n $expected && $body == *"$expected"* ]]; then break; fi
             fi
             if (( attempt == 5 )); then
-                printf 'Проверка %s через %s:%s не прошла (HTTP %s). Проверьте listen, server_name и перенаправления nginx.\n' "$source" "$addr" "$number" "$status" >&2
+                printf 'Проверка %s/%s через %s:%s не прошла (HTTP %s). Проверьте listen, server_name и перенаправления nginx.\n' "$source" "$path" "$addr" "$number" "$status" >&2
                 return 1
             fi
             sleep 0.4
@@ -145,7 +145,108 @@ reload_proxy(){
     local report
     report=$(nginx -t 2>&1) || { printf '%s\n' "$report" >&2; return 1; }
     if [[ $report == *"conflicting server name"* ]]; then printf '%s\n' "$report" >&2; return 1; fi
+    if [[ -f $proxy ]] && ! nginx -T 2>/dev/null | grep -Fx "# configuration file $proxy:" >/dev/null; then
+        printf 'nginx не подключил %s. Проверьте include /etc/nginx/conf.d/*.conf в секции http.\n' "$proxy" >&2
+        return 1
+    fi
     systemctl enable nginx && systemctl reload-or-restart nginx
+}
+# Only trust published nginx.org primary signing keys. apt verifies the signed
+# package index and its hashes. Never fall back to a distribution nginx package.
+nginx_keyring(){
+    local input=$1 output=$2
+    mkdir -m700 "$work/gpg"
+    gpg --homedir "$work/gpg" --batch --show-keys --with-colons "$input" |
+        awk -F: '$1=="pub"{primary=1; next} primary && $1=="fpr" {
+            primary=0
+            if ($10!="8540A6F18833A80E9C1653A42FD21310B49F6B46" &&
+                $10!="573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62" &&
+                $10!="9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3") bad=1
+            count++
+        } END {exit (bad || !count || primary)}' || fail "Ключ nginx.org не прошёл проверку отпечатков"
+    gpg --homedir "$work/gpg" --batch --dearmor --output "$output" "$input"
+}
+nginx_plan(){
+    local package
+    while read -r package; do
+        case ${package%%:*} in
+            nginx-common|nginx-core) ;;
+            *) fail "APT хочет удалить $package при замене nginx. Проверьте совместимость модулей. Пакеты не удалены." ;;
+        esac
+    done < <(awk '$1=="Remv" || $1=="Purg" {print $2}' "$1")
+}
+nginx_official(){
+    local distro codename repo key list pref version installed file backup='' other=''
+    local -a deps=(ca-certificates curl gnupg openssl iproute2)
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    distro=${ID:-}
+    codename=${VERSION_CODENAME:-}
+    case "$distro" in
+        debian) deps+=(debian-archive-keyring) ;;
+        ubuntu) deps+=(ubuntu-keyring) ;;
+        *) fail "Для автоматической установки nginx с nginx.org нужен Debian или Ubuntu" ;;
+    esac
+    [[ $codename =~ ^[a-z]+$ ]] || fail "Не определено кодовое имя ОС"
+    [[ $tls_mode != acme ]] || deps+=(lego)
+    repo=https://nginx.org/packages/mainline/$distro
+    key=/etc/apt/keyrings/wtpn-nginx.gpg
+    list=/etc/apt/sources.list.d/wtpn-nginx.list
+    pref=/etc/apt/preferences.d/wtpn-nginx
+    for file in "$key" "$list" "$pref"; do
+        [[ ! -L $file ]] || fail "Ссылка вместо файла $file"
+    done
+    printf '📦 Установка nginx mainline с nginx.org для %s %s\n' "$distro" "$codename"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends --no-remove "${deps[@]}"
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time 60 --retry 2 \
+        https://nginx.org/keys/nginx_signing.key -o "$work/nginx.asc"
+    nginx_keyring "$work/nginx.asc" "$work/nginx.gpg"
+    install -d -m755 /etc/apt/keyrings
+    install -m644 "$work/nginx.gpg" "$key"
+    printf 'deb [arch=amd64 signed-by=%s] %s %s nginx\n' "$key" "$repo" "$codename" > "$work/nginx.list"
+    # Respect existing nginx.org sources, including deb822 and custom key paths.
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.{list,sources}; do
+        [[ -f $file && $file != "$list" ]] || continue
+        if awk -v url="$repo" '!/^[[:space:]]*#/ && index($0,url) {ok=1} END{exit !ok}' "$file"; then other=$file; break; fi
+    done
+    if [[ -z $other ]]; then
+        install -m644 "$work/nginx.list" "$list"
+        printf 'Package: nginx nginx-module-*\nPin: origin nginx.org\nPin-Priority: 900\n' > "$work/nginx.pref"
+        install -m644 "$work/nginx.pref" "$pref"
+    fi
+    local -a repo_options=(-o "Dir::Etc::sourcelist=$work/nginx.list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+    # Refresh the exact upstream index even if nginx is already installed.
+    apt-get "${repo_options[@]}" -o APT::Update::Error-Mode=any update
+    version=$(apt-cache "${repo_options[@]}" madison nginx | awk -v url="$repo" '$5==url && !found {print $3;found=1}')
+    [[ -n $version ]] || fail "Нет пакета nginx.org для $distro $codename"
+    installed=$(dpkg-query -W -f='${Version}' nginx 2>/dev/null || :)
+    if [[ -n $installed ]] && dpkg --compare-versions "$installed" gt "$version"; then
+        fail "Уже установлен nginx $installed новее версии $version. Автоматическое понижение отключено."
+    fi
+    if command -v nginx >/dev/null; then nginx -t; fi
+    LC_ALL=C apt-get -s --no-install-recommends install "nginx=$version" > "$work/nginx.plan"
+    nginx_plan "$work/nginx.plan"
+    if [[ -d /etc/nginx && $installed != "$version" ]]; then
+        [[ -d /var/backups ]] || install -d -m755 /var/backups
+        backup=$(mktemp -d /var/backups/wtpn-nginx-XXXXXXXX)
+        cp -a /etc/nginx "$backup/"
+        printf 'Сохранена копия настроек nginx — %s/nginx\n' "$backup"
+    fi
+    apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold "nginx=$version"
+    if [[ -n $backup && -f $backup/nginx/nginx.conf ]] && ! cmp -s "$backup/nginx/nginx.conf" /etc/nginx/nginx.conf; then
+        cp -a --remove-destination "$backup/nginx/nginx.conf" /etc/nginx/nginx.conf
+    fi
+    nginx -t
+    if [[ $installed != "$version" ]] && systemctl is-active --quiet nginx; then
+        local pid
+        pid=$(systemctl show -p MainPID --value nginx)
+        if [[ $pid =~ ^[1-9][0-9]*$ && ! /proc/$pid/exe -ef /usr/sbin/nginx ]]; then
+            systemctl restart nginx
+        fi
+    fi
+    printf '✅ nginx.org mainline %s\n' "$version"
 }
 tls_preflight(){
     local file
@@ -156,23 +257,13 @@ tls_preflight(){
         fi
     done
     [[ $tls_mode != external ]] || return 0
-    local packages=(nginx openssl)
-    if ! command -v ip >/dev/null; then packages+=(iproute2); fi
     case "$tls_mode" in
         pem) [[ -f $pem && -f $pkey ]] || fail "Нужны полная цепочка сертификата PEM и ключ" ;;
         acme)
-            [[ $email =~ ^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$ && $consent == --accept-tos ]] || fail "Для Let's Encrypt укажите email и --accept-tos"
-            packages+=(lego) ;;
+            [[ $email =~ ^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$ && $consent == --accept-tos ]] || fail "Для Let's Encrypt укажите email и --accept-tos" ;;
         *) fail "Выберите external, pem или acme" ;;
     esac
-    local tool
-    for tool in "${packages[@]}"; do
-        if [[ $tool == iproute2 ]] || ! command -v "$tool" >/dev/null; then
-            apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
-            break
-        fi
-    done
+    nginx_official
     prepare_listeners || fail "Проверьте адреса сайта"
     if [[ $tls_mode == pem ]]; then
         check_certificate "$source" "$pem" "$pkey" || fail "Проверьте домен, срок и соответствие закрытого ключа сертификату"
@@ -213,6 +304,9 @@ apply_proxy(){
     if [[ -f $renew ]]; then rm -f -- "$timer" "$renew" && systemctl daemon-reload || return 1; fi
     if [[ $tls_mode == external ]]; then
         if [[ -f $proxy ]]; then rm -- "$proxy" && reload_proxy || return 1; fi
+        if [[ $action == web ]]; then
+            printf 'Внешний HTTPS. Настройте прокси https://%s на http://127.0.0.1:%s самостоятельно. nginx не настроен установщиком.\n' "$source" "$port"
+        fi
         return 0
     fi
     [[ ! -L $challenge && ! -L $secure && ! -L /etc/${prefix}-tls ]] || return 1
@@ -267,7 +361,13 @@ UNIT
     fi
     check_certificate "$source" "$cert" "$key" || return 1
     proxy_config "$cert" "$key" > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
-    probe_site https 443 health ""
+    verify_cabinet 443 || return 1
+    printf '✅ Сайт https://%s настроен. Проверены nginx и API кабинета.\nКонфигурация nginx — %s\n' "$source" "$proxy"
+}
+verify_cabinet(){
+    probe_site https "$1" health '"ready":true' &&
+        probe_site https "$1" api/v1/bootstrap '"api_version":' &&
+        probe_site https "$1" api/v1/ui/settings '"language":'
 }
 # END native HTTPS helpers
 run_action() {
@@ -351,6 +451,13 @@ list_instances() {
             else
                 continue
             fi
+            if [[ -f $folder/rust-config.json ]] && grep -Eq '"web_origin"[[:space:]]*:[[:space:]]*"https://' "$folder/rust-config.json"; then
+                if [[ -s /etc/nginx/conf.d/$prefix-$name.conf ]]; then
+                    note+=' · nginx WTPN'
+                else
+                    note+=' · нет конфига nginx WTPN (пункт 7 или внешний прокси)'
+                fi
+            fi
             instances+=("$prefix/$name")
             state=$(systemctl is-active "$unit" 2>/dev/null || :)
             case $state in
@@ -421,18 +528,28 @@ web_menu(){
 ╭────────────────────────────────────────────╮
 │  🔐  Настройка HTTPS                       │
 ├────────────────────────────────────────────┤
-│   1  🌐  Внешний HTTPS-прокси              │
-│   2  📁  Свои файлы PEM                    │
-│   3  🔒  Let's Encrypt                     │
+│   1  🔒  nginx + Let's Encrypt  [Enter]     │
+│   2  📁  nginx + свой сертификат PEM       │
+│   3  🌐  Уже есть внешний HTTPS-прокси     │
 │   0  🚪  Назад                             │
 ╰────────────────────────────────────────────╯
 WTPN_TLS
-    read -rp 'Способ подключения > ' mode || return 0
-    case $mode in
-        1) run_action web "$selected" "$host" external; return ;;
-        2|3) ;;
-        *) return 0 ;;
-    esac
+    printf 'Пункты 1 и 2 устанавливают свежий nginx с nginx.org и создают конфиг сайта.\n'
+    while true; do
+        read -rp 'Способ подключения [1] > ' mode || return 1
+        mode=${mode:-1}
+        case $mode in
+            1|2) break ;;
+            3)
+                printf '⚠️ Внешний прокси настраивается вручную. Конфиг и таймер WTPN для этого сайта будут отключены.\n'
+                read -rp 'Чтобы продолжить без настройки nginx, введите ДА > ' second || return 1
+                [[ $second == ДА ]] || { printf 'Настройки не изменены.\n'; return 0; }
+                run_action web "$selected" "$host" external
+                return ;;
+            0) printf 'Настройка сайта отменена.\n'; return 0 ;;
+            *) printf 'Введите 1, 2, 3 или 0.\n' ;;
+        esac
+    done
     if command -v ip >/dev/null; then
         printf 'Адреса сервера\n'
         ip -o addr show scope global | awk '{split($4,a,"/");print "  " $2 "  " a[1]}'
@@ -452,7 +569,8 @@ WTPN_TLS
     else
         read -rp "Контакт для сертификата Let's Encrypt > " first || return 0
         read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " second || return 0
-        if [[ $second == ДА ]]; then run_action web "$selected" "$host" acme "$first" --accept-tos "$v4" "$v6"; fi
+        [[ $second == ДА ]] || { printf 'Сертификат не запрошен. Настройки сайта не изменены.\n'; return 0; }
+        run_action web "$selected" "$host" acme "$first" --accept-tos "$v4" "$v6"
     fi
 }
 menu() {
@@ -469,7 +587,7 @@ menu() {
 │   5  🔄  Перезапустить                     │
 │   6  📜  Журнал                            │
 ├────────────────────────────────────────────┤
-│   7  🌐  Домен сайта                       │
+│   7  🌐  Настроить сайт и nginx            │
 │   8  🌙  Отключить сайт                    │
 ├────────────────────────────────────────────┤
 │   9  📥  Обновить                          │
@@ -565,7 +683,7 @@ EDITIONS
                 unset token
                 if run_action install "$name" "$source" "$tmp"; then
                     rm -f -- "$tmp"; trap - EXIT
-                    web_menu "wtpn/$name" || :
+                    web_menu "wtpn/$name" || printf '⚠️ Бот установлен, настройка сайта не завершена. Повторите через пункт 7.\n' >&2
                 else
                     rm -f -- "$tmp"; trap - EXIT
                 fi ;;
@@ -573,7 +691,7 @@ EDITIONS
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
                 run_action "$action" "$selected" || : ;;
             15) run_action backup "$selected" || : ;;
-            7) web_menu "$selected" || : ;;
+            7) web_menu "$selected" || printf '⚠️ Настройка сайта не завершена. Проверьте ошибку выше и повторите через пункт 7.\n' >&2 ;;
             8) run_action web-off "$selected" || : ;;
             9) read -rp "Тег или каталог с архивом [$default_release] > " source
                source=${source:-$default_release}
@@ -645,7 +763,10 @@ timer=/etc/systemd/system/$prefix-cert-$name.timer
 secure=/etc/$prefix-tls/$name
 challenge=/var/www/$prefix-$name
 tls_mode=external
-if [[ $action == web ]]; then tls_mode=${4:-external}; fi
+if [[ $action == web ]]; then
+    tls_mode=${4:-}
+    [[ -n $tls_mode ]] || fail "Укажите acme, pem или явно external. Для настройки nginx откройте пункт 7 меню."
+fi
 email=${5:-}
 consent=${6:-}
 pem=${5:-}
