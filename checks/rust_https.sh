@@ -69,9 +69,9 @@ for phase in acme pem; do
     # A valid main config is not enough if conf.d/*.conf is not included.
     (
         # reload_proxy calls the wrappers below from the sourced installer.
-        # shellcheck disable=SC2329
+        # shellcheck disable=SC2329,SC2317
         nginx(){ command nginx -c "$work/nginx.conf" -p "$work" "$@"; }
-        # shellcheck disable=SC2329
+        # shellcheck disable=SC2329,SC2317
         systemctl(){ :; }
         proxy=$work/vhost.conf
         reload_proxy
