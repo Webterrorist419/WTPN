@@ -5,13 +5,13 @@ import { Button, Dialog, PageHeading } from '../components/Ui';
 import { ru } from '../i18n/ru';
 import type { ClientView, SubscriptionView } from '../model';
 
-export function Connect({ subscription, client, accessUrl, onBack, onOpen, onInstall, copy, canImport = true, importing = false }: {
+export function Connect({ subscription, client, accessUrl, onBack, onOpen, onHapp, onInstall, copy, canImport = true, importing = false }: {
   subscription: SubscriptionView; client: ClientView; accessUrl: string; onBack: () => void;
-  onOpen: () => void; onInstall: (url?: string) => void; copy: (value: string) => Promise<boolean>; canImport?: boolean; importing?: boolean;
+  onOpen: () => void; onHapp?: () => void; onInstall: (url?: string) => void; copy: (value: string) => Promise<boolean>; canImport?: boolean; importing?: boolean;
 }) {
   const [copied, setCopied] = useState<boolean | null>(null);
   const [qr, setQr] = useState(false);
-  return <><PageHeading title={client.name} caption={ru.connectionHelp + ' · ' + subscription.name} back={onBack} autoFocus />
+  return <><PageHeading title={onHapp ? client.name + ' / Happ' : client.name} caption={ru.connectionHelp + ' · ' + subscription.name} back={onBack} autoFocus />
     <div className="connect-layout"><section className="panel steps-card">
       <ol className="connection-steps">
         <li><span className="step-number">1</span><div><h2>{ru.stepInstall}</h2><p>{client.description ?? ru.stepInstallCaption}</p>
@@ -20,8 +20,9 @@ export function Connect({ subscription, client, accessUrl, onBack, onOpen, onIns
             : <Button tone="secondary" onClick={() => onInstall()}><Download size={18} aria-hidden="true" />{ru.installClient(client.name)}</Button>}</div>
         </div></li>
         <li><span className="step-number">2</span><div><h2>{ru.stepAdd}</h2><p>{canImport ? ru.stepAddCaption : ru.stepManualCaption}</p>
-          {canImport ? <Button onClick={onOpen} disabled={importing} data-ui="connect.import">{ru.openClient(client.name)}<ArrowUpRight size={19} /></Button>
+          <div className="action-list">{canImport ? <Button onClick={onOpen} disabled={importing} data-ui="connect.import">{ru.openClient(client.name)}<ArrowUpRight size={19} /></Button>
             : <Button onClick={async () => setCopied(await copy(accessUrl))} data-ui="connect.import">{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? ru.copied : ru.copy}</Button>}
+          {canImport && onHapp && <Button onClick={onHapp} disabled={importing} data-ui="connect.import.happ">{ru.openClient('Happ')}<ArrowUpRight size={19} /></Button>}</div>
         </div></li>
         <li><span className="step-number">3</span><div><h2>{ru.stepConnect}</h2><p>{ru.stepConnectCaption}</p></div></li>
       </ol>

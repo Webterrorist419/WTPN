@@ -4,10 +4,10 @@ import { SubscriptionMetrics } from '../components/SubscriptionMetrics';
 import { ru } from '../i18n/ru';
 import type { ClientView, HomeState, SubscriptionView } from '../model';
 
-export function Home({ state, subscription, hasMultiple, client, onSubscriptions, onConnect, onGuide, onRenew, onBuy, onTrial, onRetry,
+export function Home({ state, subscription, hasMultiple, client, onSubscriptions, onConnect, onHapp, onGuide, onRenew, onBuy, onTrial, onRetry,
   trialAvailable = true, renewAvailable = true, connecting = false, connectLabel, onSelectSubscription, onDevices, onDetails, canConnect = true }: {
   state: HomeState; subscription: SubscriptionView; hasMultiple: boolean; client: ClientView;
-  onSubscriptions: () => void; onConnect: () => void; onGuide: () => void;
+  onSubscriptions: () => void; onConnect: () => void; onHapp?: () => void; onGuide: () => void;
   onRenew: () => void; onBuy: () => void; onTrial: () => void; onRetry: () => void;
   trialAvailable?: boolean; renewAvailable?: boolean; connecting?: boolean; connectLabel?: string;
   onSelectSubscription?: () => void; onDevices?: () => void; onDetails?: () => void; canConnect?: boolean;
@@ -39,6 +39,7 @@ export function Home({ state, subscription, hasMultiple, client, onSubscriptions
     {state === 'traffic' && <p className="state-hint">{ru.trafficCaption}</p>}
     {devices && <p className="state-hint">{ru.devicesCaption}</p>}
     <Button className="wide main-action" disabled={connecting && !renewal && !devices && canConnect} onClick={action} data-ui="home.connect.primary">{label}{renewal || devices || !canConnect ? <ArrowRight size={20} aria-hidden="true" /> : <ArrowUpRight size={20} aria-hidden="true" />}</Button>
+    {canConnect && !renewal && !devices && onHapp && <Button className="wide separated" disabled={connecting} onClick={onHapp} data-ui="home.connect.happ">{ru.openClient('Happ')}<ArrowUpRight size={20} aria-hidden="true" /></Button>}
     {canConnect && !renewal && !devices && <Button tone="secondary" className="wide separated" onClick={onGuide}>{ru.connectionHelp}<ArrowRight size={20} aria-hidden="true" /></Button>}
     {!canConnect && <Button tone="secondary" className="wide separated" onClick={onRetry}>{ru.refresh}</Button>}
   </section><div className="home-aside"><SubscriptionMetrics subscription={subscription} onDevices={onDevices} />

@@ -40,11 +40,11 @@ function useClientImport(client: (typeof clients)[number], id: string | number |
   }, [binding]);
   const current = result?.binding === binding ? result : undefined;
   const access = { data: current?.data, error: current?.error, loading: id !== null && !current, retry: () => setRetry(value => value + 1) };
-  return { ...action, access, notice, add: () => action.run(async () => {
+  return { ...action, access, notice, add: (target = client.id) => action.run(async () => {
     setNotice(undefined);
     if (!access.data) return;
     // The HTTPS handoff must open in the click's call stack, without a new read.
-    if (client.scheme) await environment.importSubscription(client.id, access.data.url, access.data.client_import_url);
+    if (client.scheme) await environment.importSubscription(target, access.data.url, access.data.client_import_url);
     else setNotice(await environment.copy(access.data.url) ? ru.copied : ru.copyFailed);
   }) };
 }
@@ -69,7 +69,7 @@ function HomeAccountContent() {
     onDetails={() => navigate('subscription/' + selected?.id)}
     onDevices={selected?.devices_available ? () => navigate('devices/' + selected.id) : undefined}
     canConnect={canConnect}
-    onConnect={() => void clientImport.add()} onGuide={() => navigate('connect/' + selected?.id)}
+    onConnect={() => void clientImport.add()} onHapp={environment.native ? undefined : () => void clientImport.add('happ')} onGuide={() => navigate('connect/' + selected?.id)}
     onRenew={() => navigate('renewal/' + selected?.id)} onBuy={() => navigate('purchase')} onTrial={() => navigate('trials')} onRetry={state.retry}
     trialAvailable={bootstrap.features.trial} renewAvailable={selected?.actions['key.renew.start']?.allowed ?? false}
     connecting={clientImport.busy || canConnect && !clientImport.access.data} connectLabel={client.scheme ? undefined : ru.copyForClient(client.name)} />
@@ -148,7 +148,7 @@ export function Connection() {
   }} /></>;
   return <Resource state={subscription}>{item => <><Resource state={clientImport.access}>{value => <Connect subscription={subscriptionView(item)} client={client} accessUrl={value.url}
     onBack={back} canImport={Boolean(client.scheme)} importing={clientImport.busy}
-    onOpen={() => void clientImport.add()} onInstall={url => environment.openLink(url ?? client.install)} copy={environment.copy} />}</Resource>
+    onOpen={() => void clientImport.add()} onHapp={() => void clientImport.add('happ')} onInstall={url => environment.openLink(url ?? client.install)} copy={environment.copy} />}</Resource>
     <Failure error={clientImport.error} />
   </>}</Resource>;
 }
