@@ -1,6 +1,6 @@
 @layer base {
 .application-language { min-width: 0; }
-.application-language input:is([type="tel"], [type="email"], [type="url"], [type="number"], [autocomplete="one-time-code"]),
+.application-language input:is([type="tel"], [type="url"], [type="number"], [autocomplete="one-time-code"]),
 .application-language code, .application-language pre { direction: ltr; unicode-bidi: isolate; }
 .application-language [dir="rtl"] { text-align: start; }
 .application-language svg.lucide-chevron-right:dir(rtl), .application-language svg.lucide-arrow-left:dir(rtl) { transform: scaleX(-1); }
@@ -35,3 +35,10 @@
 @media (max-width: 600px) { .form-panel { padding: 20px; } .app { padding-top: calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px)); } }
 
 }
+
+.login-page { max-width: 29rem; margin-inline: auto; }
+.key-receipt { width: min(28rem, calc(100vw - 2rem)); margin: auto; padding: 0; border: 0; border-radius: 1.3rem; background: var(--surface); color: inherit; }
+.key-receipt::backdrop { background: rgb(0 0 0 / 55%); }
+.app-layout:has(.main-content[data-ui="page.login"], .main-content[data-ui="page.register"], .main-content[data-ui="page.reset"]) { display: block; }
+.app-layout:has(.login-page):has([data-ui="page.login"], [data-ui="page.register"], [data-ui="page.reset"]) :is(.sidebar),
+.app-layout:has([data-ui="page.login"], [data-ui="page.register"], [data-ui="page.reset"]) + .mobile-nav { display: none; }

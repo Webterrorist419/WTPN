@@ -9,9 +9,7 @@ fn cleanup(c: &mut Connection) -> Result<()> {
     )?;
     let tx = c.transaction()?;
     tx.execute_batch("DELETE FROM account_link_requests WHERE expires_at<unixepoch()-86400;
-        DELETE FROM account_email_tokens WHERE expires_at<unixepoch()-86400;
         DELETE FROM auth_challenges WHERE expires_at<unixepoch()-86400;
-        DELETE FROM login_devices WHERE expires<=unixepoch();
         DELETE FROM auth_rate_limits WHERE window_start<unixepoch()-86400;
         DELETE FROM account_sessions WHERE (expires_at<unixepoch()-86400 OR revoked_at<unixepoch()-86400)
         AND NOT EXISTS (SELECT 1 FROM account_link_requests WHERE session_hash=account_sessions.token_hash)
@@ -117,7 +115,7 @@ fn notification(c: &Connection, uid: i64, kid: i64) -> Result<Option<(Value, i64
     }
     if !one(
         c,
-        "SELECT 1 FROM contact WHERE user_id=? AND (telegram=0 OR subscription=0)",
+        "SELECT 1 FROM telegram_preferences WHERE user_id=? AND (telegram=0 OR subscription=0)",
         [uid],
     )?
     .is_null()

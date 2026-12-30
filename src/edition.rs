@@ -48,10 +48,6 @@ pub fn init(c: &mut Connection, cfg: &config::Config) -> Result<String> {
         }
         set(&tx, "wtpn_edition", mode)?;
     }
-    if cfg.free() {
-        tx.execute_batch("INSERT OR IGNORE INTO settings(key,value) VALUES
-            ('account_cleanup_enabled','0'),('account_cleanup_days','30'),('account_cleanup_interval','1');")?;
-    }
     let mut ns = setting(&tx, "client_namespace")?;
     if ns.is_empty() {
         ns = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
@@ -82,9 +78,6 @@ pub fn valid(v: &str) -> bool {
         })
 }
 pub fn api_route(route: &str) -> bool {
-    if route == "auth/register" {
-        return false;
-    }
     matches!(
         route.split('/').collect::<Vec<_>>().as_slice(),
         ["bootstrap" | "me" | "help" | "subscriptions"]
@@ -123,14 +116,14 @@ pub fn allowed(cmd: &str) -> bool {
         "admin_text" => !matches!(b, "prepayment"),
         "admin_sync" => matches!(
             b,
-            "drop" | "remove" | "delete" | "confirm_delete" | "detach"
+            "drop" | "remove" | "force" | "force_confirm" | "delete" | "confirm_delete" | "detach"
         ),
         "admin_field" | "admin_store" => matches!(
             b,
             "srvname" | "connection" | "capacity" | "panel" | "server" | "servername"
         ),
         "admin_cleanup" => matches!(b, "open" | "preview" | "journal"),
-        "admin_flag" => matches!(b, "1" | "2" | "18"),
+        "admin_flag" => b == "18",
         "admin_cfg" => {
             matches!(b, "" | "list" | "check" | "sync")
                 || matches!(b, "open" | "set" | "save")
@@ -197,7 +190,6 @@ pub fn allowed(cmd: &str) -> bool {
         | "admin_web"
         | "admin_notifications"
         | "admin_free"
-        | "admin_email"
         | "admin_donate"
         | "admin_team"
         | "support"
@@ -259,11 +251,11 @@ fn reserve(c: &mut Connection, id: i64) -> Result<i64> {
     require(free(&tx)?, "action_unavailable")?;
     let u = one(
         &tx,
-        "SELECT u.telegram_id,e.email FROM users u LEFT JOIN contact e ON e.user_id=u.id WHERE u.id=? AND is_banned=0 AND deletion_pending=0 AND merged_into_user_id IS NULL",
+        "SELECT u.telegram_id,e.login FROM users u LEFT JOIN account_credentials e ON e.user_id=u.id WHERE u.id=? AND is_banned=0 AND deletion_pending=0 AND merged_into_user_id IS NULL",
         [id],
     )?;
     require(
-        !u.is_null() && (u["telegram_id"].is_i64() || u["email"].is_string()),
+        !u.is_null() && (u["telegram_id"].is_i64() || u["login"].is_string()),
         "access_denied",
     )?;
     let existing = one(&tx, "SELECT id FROM vpn_keys WHERE user_id=?", [id])?;
@@ -286,7 +278,6 @@ fn reserve(c: &mut Connection, id: i64) -> Result<i64> {
     if let Some(tg) = u["telegram_id"].as_i64() {
         claim_identity(&tx, id, "tg", &tg.to_string())?;
     }
-    claim_identity(&tx, id, "email", s(&u["email"]))?;
     let days = num(&tx, "free_reset")?;
     tx.execute("INSERT INTO free_keys(key_id,reset_at) VALUES(?,CASE WHEN ?>0 THEN unixepoch()+?*86400 END)",[kid,days,days])?;
     tx.commit()?;
@@ -362,6 +353,7 @@ pub fn schedule(c: &Connection) -> Result<()> {
         let reset = days > 0 && row["reset"] == 1;
         if auto && row["expired"] == 1 {
             c.execute("UPDATE vpn_keys SET expires_at=CASE WHEN ?=0 THEN NULL ELSE datetime('now','+'||?||' days') END WHERE id=?",[n(&row["duration_days"]),n(&row["duration_days"]),kid])?;
+            c.execute("UPDATE users SET last_subscription_at=unixepoch() WHERE id=(SELECT user_id FROM vpn_keys WHERE id=?)",[kid])?;
         }
         if reset {
             c.execute(
@@ -393,9 +385,7 @@ pub fn main_menu(app: &App, c: &Connection, uid: i64) -> Result<Vec<Vec<Value>>>
         kb.push(vec![json!({"text":d["title"],"url":d["url"]})]);
     }
     if app.ui.is_some() {
-        kb.push(vec![
-            json!({"text":"🌐 Личный кабинет","web_app":{"url":app.origin}}),
-        ]);
+        kb.push(vec![json!({"text":"🌐 Личный кабинет","url":app.origin})]);
     }
     Ok(kb)
 }
@@ -422,7 +412,6 @@ pub fn dashboard(c: &Connection) -> Result<Value> {
             ],
             vec![btn("⚙️ Настройки бесплатной подписки", "admin_free")],
             vec![
-                btn("📧 Почта", "admin_email:campaigns"),
                 btn("📢 Telegram", "admin_broadcast"),
                 btn("⚙️ Настройки", "admin_bot_settings"),
             ],

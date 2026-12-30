@@ -1,4 +1,4 @@
-//! Telegram Payments for chat and Mini App. The order id is the invoice payload.
+//! Telegram Payments for chat. The order id is the invoice payload.
 //! Receipt options are frozen when preparing the first invoice.
 use crate::*;
 
@@ -11,7 +11,7 @@ fn migrate_telegram_receipt_and_effects() -> Result<()> {
     let make = |id: &str| -> Result<()> {
         c.execute("INSERT INTO payments(user_id,order_id,payment_type,status,paid_at,purpose,description,charge_amount,charge_currency,nominal_amount_minor,payable_amount_minor)
                    VALUES(?,?,'cards','pending',NULL,'balance_topup','Тест','12.50','RUB',1250,1250)",params![uid,id])?;
-        c.execute("INSERT INTO payment_order_terms(order_id,source,version,tariff_json,pricing_json) VALUES(?,'mini_app',1,'{}',?)",params![id,json!({"final_amount":1250}).to_string()])?;
+        c.execute("INSERT INTO payment_order_terms(order_id,source,version,tariff_json,pricing_json) VALUES(?,'telegram',1,'{}',?)",params![id,json!({"final_amount":1250}).to_string()])?;
         c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,charge_amount,charge_currency,purpose)
                     VALUES(?1,'cards','cards',?1,'12.5','RUB','balance_topup')",[id])?;
         Ok(())
@@ -88,36 +88,19 @@ fn arguments(c: &Connection, v: &Value) -> Result<(Value, bool)> {
     Ok((args, receipt))
 }
 
-pub async fn issue(app: &App, uid: i64, id: &str, chat: Option<i64>) -> Result<()> {
+pub async fn issue(app: &App, uid: i64, id: &str, chat: i64) -> Result<()> {
     let key = id.to_owned();
     let mut args=db::run(&app.db,move|c|{
         let v=payment::order(c,uid,&key)?;
-        if let Some(chat)=chat{
-            require(one(c,"SELECT telegram_id FROM users WHERE id=?",[uid])?["telegram_id"]==chat,ERR)?;
-        }else{
-            require(v["terms_source"]=="mini_app" && n(&one(c,"SELECT telegram_id FROM users WHERE id=?",[uid])?["telegram_id"])>0,ERR)?;
-            if !s(&v["payment_url"]).is_empty(){return Ok(Value::Null)}
-        }
+        require(one(c,"SELECT telegram_id FROM users WHERE id=?",[uid])?["telegram_id"]==chat,ERR)?;
         let (args,receipt)=arguments(c,&v)?;
         c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,purpose,charge_amount,charge_currency,metadata_json)
             SELECT order_id,payment_type,payment_type,purpose,charge_amount,charge_currency,? FROM payments WHERE order_id=?
             ON CONFLICT(order_id) DO NOTHING",params![json!({"yookassa_receipt":receipt}).to_string(),key])?;
         Ok(args)
     }).await?;
-    if args.is_null() {
-        return Ok(());
-    }
-    if let Some(chat) = chat {
-        args["chat_id"] = json!(chat);
-        telegram::call(app, "sendInvoice", args).await?;
-    } else {
-        let url = telegram::call(app, "createInvoiceLink", args).await?;
-        require(s(&url).starts_with("https://t.me/"), "telegram_unavailable")?;
-        let key = id.to_owned();
-        db::run(&app.db,move|c|{
-            require(c.execute("UPDATE payment_provider_orders SET payment_url=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending' AND coalesce(payment_url,'')=''",params![s(&url),key])?==1,ERR)
-        }).await?;
-    }
+    args["chat_id"] = json!(chat);
+    telegram::call(app, "sendInvoice", args).await?;
     Ok(())
 }
 

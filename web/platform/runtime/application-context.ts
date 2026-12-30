@@ -49,7 +49,6 @@ export function applicationContext(runtime: ApplicationRuntime, state: RuntimeSt
     },
     navigate: route => fire('navigate', [route]), back: () => fire('back'),
     authenticated: session => fire('authenticated', [session]), logout: () => call('logout', []) as Promise<void>,
-    loginWithTelegram: () => call('loginWithTelegram', []) as Promise<void>,
     setTheme: theme => fire('setTheme', [theme]), update: () => call('update', []) as Promise<void>, reload: () => fire('reload'),
   };
 }

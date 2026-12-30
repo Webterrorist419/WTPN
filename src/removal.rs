@@ -25,7 +25,7 @@ fn snapshot(c: &Connection, uid: i64, admins: &[i64], policy: Option<Policy>) ->
     let group=rows(c,"WITH RECURSIVE accounts(id) AS (
         SELECT id FROM users WHERE id=? AND merged_into_user_id IS NULL
         UNION SELECT u.id FROM users u JOIN accounts a ON u.merged_into_user_id=a.id)
-        SELECT u.id,u.telegram_id,u.personal_balance,coalesce(u.last_activity_at,unixepoch(u.created_at)) AS active,
+        SELECT u.id,u.telegram_id,u.personal_balance,coalesce(u.last_subscription_at,unixepoch(u.created_at)) AS active,
         u.deletion_pending,u.auto_deletion_pending,u.is_banned FROM users u JOIN accounts a ON u.id=a.id ORDER BY u.id",[uid])?;
     require(!group.is_empty(), "not_found")?;
     let mut telegram = None;
@@ -34,11 +34,11 @@ fn snapshot(c: &Connection, uid: i64, admins: &[i64], policy: Option<Policy>) ->
             telegram = user["telegram_id"].as_i64()
         }
         require(!admins.contains(&n(&user["telegram_id"])), REFUSED)?;
-        if free {
+        if policy.is_some() {
             // Keep moderation decisions, including accounts with revoked issuance.
             require(
                 (user["id"] != uid || user["is_banned"] != 1)
-                    && setting(c, &format!("free_revoked_{}", user["id"]))? != "1",
+                    && (!free || setting(c, &format!("free_revoked_{}", user["id"]))? != "1"),
                 REFUSED,
             )?;
         }
@@ -54,11 +54,8 @@ fn snapshot(c: &Connection, uid: i64, admins: &[i64], policy: Option<Policy>) ->
     let accounts = json!(group.iter().map(|u| n(&u["id"])).collect::<Vec<_>>()).to_string();
     let keys = rows(
         c,
-        "SELECT k.id,k.user_id,k.server_id,k.panel_email,k.sub_id,
-            CASE WHEN ?2 THEN coalesce(k.traffic_used,0)-coalesce(o.carried,0) END AS panel_bytes
-            FROM vpn_keys k LEFT JOIN rust_traffic_offsets o ON o.key_id=k.id AND o.sub_id=k.sub_id
-            WHERE k.user_id IN(SELECT value FROM json_each(?1)) ORDER BY k.id",
-        params![accounts, free],
+        "SELECT id,user_id,server_id,panel_email,sub_id FROM vpn_keys WHERE user_id IN(SELECT value FROM json_each(?)) ORDER BY id",
+        [&accounts],
     )?;
     let payment_count = c.query_row(
         "SELECT count(*) FROM payments WHERE user_id IN(SELECT value FROM json_each(?))",
@@ -70,18 +67,13 @@ fn snapshot(c: &Connection, uid: i64, admins: &[i64], policy: Option<Policy>) ->
     require(one(c,"SELECT 1 FROM vpn_keys k JOIN vpn_keys other ON other.server_id=k.server_id AND k.panel_email=other.panel_email COLLATE NOCASE
         WHERE k.user_id IN(SELECT value FROM json_each(?1)) AND other.user_id NOT IN(SELECT value FROM json_each(?1)) LIMIT 1",[&accounts])?.is_null(),REFUSED)?;
     if let Some(policy) = policy {
-        require(one(c,"SELECT 1 FROM vpn_keys k WHERE k.user_id IN(SELECT value FROM json_each(?1)) AND (
-            coalesce(k.panel_last_activity_at,0)>?2 OR
-            (?3 AND (coalesce(unixepoch(k.created_at),9223372036854775807)>?2
-                OR EXISTS(SELECT 1 FROM rust_key_sync s WHERE s.key_id=k.id AND s.reset_stage!='')
-                OR EXISTS(SELECT 1 FROM rust_detached_keys d WHERE d.key_id=k.id))) OR
-            (NOT ?3 AND k.first_use_duration_ms IS NOT NULL AND (coalesce(k.panel_term_expiry_ms,0)<=0 OR k.panel_term_expiry_ms>unixepoch()*1000)) OR
-            (NOT ?3 AND k.first_use_duration_ms IS NULL AND coalesce(unixepoch(k.expires_at),9223372036854775807)>unixepoch()) OR
-            (k.server_id IS NULL AND EXISTS(SELECT 1 FROM payments p WHERE p.vpn_key_id=k.id AND p.status='paid')))
+        require(one(c,"SELECT 1 FROM vpn_keys k JOIN rust_key_sync s ON s.key_id=k.id
+            WHERE k.user_id IN(SELECT value FROM json_each(?1)) AND s.reset_stage!=''
             UNION ALL SELECT 1 FROM payments p LEFT JOIN payment_provider_orders r ON p.order_id=r.order_id
             WHERE p.user_id IN(SELECT value FROM json_each(?1)) AND (coalesce(p.status,'') NOT IN ('paid','cancelled','canceled','failed','refunded')
-            OR (p.status='paid' AND (coalesce(p.fulfillment_status,'')!='completed' OR unixepoch(p.paid_at)>?2))
-            OR r.status IN('refund_pending','refunding','pending_refund') OR (r.status IN ('pending','processing') AND p.status!='paid')) LIMIT 1",params![accounts,policy.cutoff,free])?.is_null(),REFUSED)?;
+            OR (p.status='paid' AND (coalesce(p.fulfillment_status,'') NOT IN ('completed','') OR
+                (p.purpose IN ('key_renewal','key_purchase','trial') AND unixepoch(p.paid_at)>?2)))
+            OR r.status IN ('refund_pending','refunding','pending_refund') OR (r.status IN ('pending','processing') AND p.status!='paid')) LIMIT 1",params![accounts,policy.cutoff])?.is_null(),REFUSED)?;
     }
     Ok(Snapshot {
         accounts,
@@ -92,8 +84,8 @@ fn snapshot(c: &Connection, uid: i64, admins: &[i64], policy: Option<Policy>) ->
 }
 
 fn fence(c: &Connection, snap: &Snapshot, auto: bool) -> Result<()> {
-    if auto && edition::free(c)? {
-        // Temporary exclusion only. A failed 3x-ui check must not ban a FREE account.
+    if auto {
+        // Temporary exclusion only. A failed 3x-ui check must not ban an account.
         c.execute("UPDATE users SET deletion_pending=1,auto_deletion_pending=1 WHERE id IN(SELECT value FROM json_each(?))",[&snap.accounts])?;
         return Ok(());
     }
@@ -154,12 +146,7 @@ fn finish(c: &Connection, snap: &Snapshot, policy: Option<Policy>) -> Result<()>
         ))?;
     }
     if policy.is_some() && edition::free(c)? {
-        // Claims have no foreign key. Release them only with the account, so
-        // a returning user can register with their original email/Telegram ID.
         run("DELETE FROM free_claims WHERE owner IN(SELECT value FROM json_each(?))")?;
-        run(
-            "DELETE FROM otp WHERE owner IN(SELECT value FROM json_each(?1)) OR email IN(SELECT email FROM contact WHERE user_id IN(SELECT value FROM json_each(?1)))",
-        )?;
     }
     let expected: Vec<i64> = serde_json::from_str(&snap.accounts)?;
     require(
@@ -174,75 +161,19 @@ fn finish(c: &Connection, snap: &Snapshot, policy: Option<Policy>) -> Result<()>
     }
     Ok(())
 }
-fn free_idle(k: &Value, stats: &Value, cutoff: i64) -> Result<()> {
-    // Missing or malformed statistics are not evidence of inactivity.
-    let number = |name: &str| {
-        stats[name]
-            .as_i64()
-            .or_else(|| s(&stats[name]).parse().ok())
-            .filter(|v| *v >= 0)
-            .ok_or(Fault("panel_unavailable"))
-    };
+async fn verify_client(panel: &Panel, k: &Value) -> Result<()> {
+    let email = s(&k["panel_email"]);
+    let row = panel.record(email).await?;
+    if row.is_null() {
+        return Ok(());
+    }
+    let record = Panel::client(&row);
     require(
-        stats["email"].is_null() || stats["email"] == k["panel_email"],
-        REFUSED,
-    )?;
-    require(
-        stats["subId"].is_null() || stats["subId"] == k["sub_id"],
-        REFUSED,
-    )?;
-    let last = number("lastOnline")?;
-    let bytes = number("up")?
-        .checked_add(number("down")?)
-        .ok_or(Fault("panel_unavailable"))?;
-    let seconds = if last > 100_000_000_000 {
-        last / 1000
-    } else {
-        last
-    };
-    require(
-        seconds <= cutoff && (last > 0 || bytes == 0) && bytes <= n(&k["panel_bytes"]),
+        record["email"] == email && record["subId"] == k["sub_id"],
         REFUSED,
     )
 }
 
-async fn verify_idle(panel: &Panel, k: &Value, cutoff: i64, free: bool) -> Result<()> {
-    let email = s(&k["panel_email"]);
-    let v = panel.record(email).await?;
-    if v.is_null() {
-        return require(!free, "panel_unavailable");
-    }
-    let record = Panel::client(&v);
-    require(
-        record["email"] == email && record["subId"] == k["sub_id"],
-        REFUSED,
-    )?;
-    let stats = panel
-        .call(
-            "GET",
-            &format!("/panel/api/clients/traffic/{}", panel::encode(email)),
-            Value::Null,
-        )
-        .await?;
-    if free {
-        return free_idle(k, &stats, cutoff);
-    }
-    for row in [record, &stats] {
-        require(
-            row["enable"] == false && (1..=now() * 1000).contains(&n(&row["expiryTime"])),
-            REFUSED,
-        )?;
-    }
-    let last = panel::integer(&stats["lastOnline"]);
-    require(
-        (if last > 100_000_000_000 {
-            last / 1000
-        } else {
-            last
-        }) <= cutoff,
-        REFUSED,
-    )
-}
 async fn remove(
     app: &App,
     uid: i64,
@@ -269,7 +200,7 @@ async fn remove(
         Ok(())
     })
     .await?;
-    let temporary = app.cfg.free() && policy.is_some();
+    let temporary = policy.is_some();
     let accounts = expected.accounts.clone();
     let result = finish_removal(app, uid, policy, expected, remotes).await;
     if temporary && result.is_err() {
@@ -294,10 +225,7 @@ async fn finish_removal(
 ) -> Result<()> {
     for k in remotes {
         let panel = keys::connect(app, &k).await?;
-        if app.cfg.free()
-            && let Some(p) = policy
-        {
-            verify_idle(&panel, &k, p.cutoff, true).await?;
+        if let Some(p) = policy {
             let admins = app.admins();
             let original = expected.clone();
             db::run(&app.db, move |c| {
@@ -389,9 +317,9 @@ pub async fn dialog(
 pub async fn scheduled(app: &App) -> Result<()> {
     let policy=db::run(&app.db,|c|{
         if setting(c,"account_cleanup_enabled")?!="1"{return Ok(None)}
-        let cutoff=now()-span(c,"account_cleanup_days",30)?;
+        let cutoff=now()-span(c,"account_cleanup_days",365)?;
         let interval=span(c,"account_cleanup_interval",1)?;
-        let inserted=c.execute("INSERT INTO account_cleanup_runs(started_at) SELECT unixepoch() WHERE NOT EXISTS(SELECT 1 FROM account_cleanup_runs WHERE started_at>unixepoch()-?)",[interval])?;
+        let inserted=c.execute("INSERT INTO account_cleanup_runs(started_at) SELECT unixepoch() WHERE NOT EXISTS(SELECT 1 FROM account_cleanup_runs WHERE date(started_at,'unixepoch')>date(unixepoch()-?,'unixepoch'))",[interval])?;
         Ok((inserted==1).then_some(Policy{cutoff,run:c.last_insert_rowid()}))
     }).await?;
     let Some(policy) = policy else { return Ok(()) };
@@ -432,57 +360,47 @@ pub async fn scheduled(app: &App) -> Result<()> {
 }
 
 #[test]
-fn free_cleanup_checks_all_activity_and_releases_identity() -> Result<()> {
-    let mut c = db::open(Path::new(":memory:"), "ru")?;
-    set(&c, "wtpn_edition", "free")?;
+fn annual_cleanup_uses_subscription_events_even_after_key_removal() -> Result<()> {
+    let c = db::open(Path::new(":memory:"), "ru")?;
     let uid = db::user(&c, &json!({"id":200}), "")?;
     let p = Policy {
-        cutoff: now() - 30 * 86400,
+        cutoff: now() - 365 * 86400,
         run: 1,
     };
     let allowed = |c: &Connection| snapshot(c, uid, &[], Some(p)).is_ok();
+    assert_eq!(setting(&c, "account_cleanup_enabled")?, "1");
     assert!(!allowed(&c));
-    c.execute("UPDATE users SET last_activity_at=unixepoch()-31*86400", [])?;
+    c.execute(
+        "UPDATE users SET created_at=datetime('now','-366 days')",
+        [],
+    )?;
     assert!(allowed(&c));
+    c.execute(
+        "INSERT INTO vpn_keys(user_id,tariff_id,created_at,panel_last_activity_at)
+        VALUES(?,1,datetime('now','-366 days'),unixepoch())",
+        [uid],
+    )?;
+    assert!(allowed(&c)); // A login and VPN traffic are not renewals.
     assert!(snapshot(&c, uid, &[200], Some(p)).is_err());
-    c.execute("UPDATE users SET is_banned=1", [])?;
-    assert!(!allowed(&c));
-    c.execute("UPDATE users SET is_banned=0", [])?;
+    set(&c, "wtpn_edition", "free")?;
     set(&c, &format!("free_revoked_{uid}"), "1")?;
     assert!(!allowed(&c));
     set(&c, &format!("free_revoked_{uid}"), "0")?;
-    c.execute(
-        "INSERT INTO vpn_keys(user_id,tariff_id,traffic_used) VALUES(?,1,100)",
-        [uid],
-    )?;
+    c.execute("UPDATE users SET is_banned=1", [])?;
     assert!(!allowed(&c));
-    c.execute("UPDATE vpn_keys SET created_at=datetime('now','-31 days'),panel_last_activity_at=unixepoch()-3600",[])?;
+    c.execute("UPDATE users SET is_banned=0", [])?;
+    assert!(allowed(&c));
+    c.execute("INSERT INTO key_operation_log(vpn_key_id,user_id,operation_type,source) VALUES(1,?,'renew','payment')",[uid])?;
+    assert!(!allowed(&c));
+    c.execute("DELETE FROM vpn_keys", [])?;
     assert!(!allowed(&c));
     c.execute(
-        "UPDATE vpn_keys SET panel_last_activity_at=unixepoch()-31*86400",
+        "UPDATE users SET last_subscription_at=unixepoch()-366*86400",
         [],
     )?;
-    edition::claim_identity(&c, uid, "tg", "200")?;
-    let snap = snapshot(&c, uid, &[], Some(p))?;
-    let k = &snap.keys[0];
-    let mut stats = json!({"up":70,"down":30,"lastOnline":(p.cutoff-120)*1000});
-    free_idle(k, &stats, p.cutoff)?;
-    stats["lastOnline"] = json!(p.cutoff + 10);
-    assert!(free_idle(k, &stats, p.cutoff).is_err());
-    stats["lastOnline"] = json!(0);
-    assert!(free_idle(k, &stats, p.cutoff).is_err());
-    stats["lastOnline"] = json!("bad");
-    assert!(free_idle(k, &stats, p.cutoff).is_err());
-    stats["lastOnline"] = json!(p.cutoff - 86400);
-    stats["down"] = json!(31);
-    assert!(free_idle(k, &stats, p.cutoff).is_err());
-    let tx = c.transaction()?;
-    fence(&tx, &snap, true)?;
-    assert!(snapshot(&tx, uid, &[], Some(p))? == snap);
-    finish(&tx, &snap, Some(p))?;
-    tx.commit()?;
-    assert!(one(&c, "SELECT 1 FROM free_claims", [])?.is_null());
-    assert!(one(&c, "SELECT 1 FROM users", [])?.is_null());
+    assert!(allowed(&c));
+    c.execute("INSERT INTO vpn_keys(user_id,tariff_id) VALUES(?,1)", [uid])?;
+    assert!(!allowed(&c));
     db::check(&c)
 }
 
@@ -498,7 +416,7 @@ fn protects_admins_and_accounts_with_money() -> Result<()> {
     };
     assert!(snapshot(&c, other, &[100], Some(p)).is_err());
     c.execute(
-        "UPDATE users SET personal_balance=15,last_activity_at=unixepoch()-360000 WHERE id=?",
+        "UPDATE users SET personal_balance=15,created_at=datetime('now','-5 days') WHERE id=?",
         [other],
     )?;
     assert!(snapshot(&c, other, &[100], Some(p)).is_err());
@@ -534,8 +452,8 @@ async fn check_remotes(
             continue;
         }
         require(!s(&k["sub_id"]).is_empty(), REFUSED)?;
-        if let Some(p) = policy {
-            verify_idle(&keys::connect(app, k).await?, k, p.cutoff, app.cfg.free()).await?;
+        if policy.is_some() {
+            verify_client(&keys::connect(app, k).await?, k).await?;
         }
         remotes.push(k.clone());
     }
@@ -553,14 +471,14 @@ fn span(c: &Connection, key: &str, default: i64) -> Result<i64> {
 
 fn enabled(c: &Connection, p: Policy) -> Result<bool> {
     Ok(setting(c, "account_cleanup_enabled")? == "1"
-        && p.cutoff <= now() - span(c, "account_cleanup_days", 30)?)
+        && p.cutoff <= now() - span(c, "account_cleanup_days", 365)?)
 }
 
 fn candidates(c: &Connection, after: i64, cutoff: i64, limit: i64) -> Result<Vec<Value>> {
-    rows(c,"SELECT id,datetime(coalesce(last_activity_at,unixepoch(created_at)),'unixepoch') as activity
+    rows(c,"SELECT id,datetime(coalesce(last_subscription_at,unixepoch(created_at)),'unixepoch') as activity
         FROM users WHERE id>? AND merged_into_user_id IS NULL AND coalesce(personal_balance,0)<=0
         AND (deletion_pending=0 OR auto_deletion_pending=1)
-        AND coalesce(last_activity_at,unixepoch(created_at))<=? ORDER BY id LIMIT ?",[after,cutoff,limit])
+        AND coalesce(last_subscription_at,unixepoch(created_at))<=? ORDER BY id LIMIT ?",[after,cutoff,limit])
 }
 
 pub async fn overview(app: &App, action: &str) -> Result<Value> {
@@ -572,7 +490,7 @@ pub async fn overview(app: &App, action: &str) -> Result<Value> {
             let (enabled, days, interval, total) = db::run(&app.db, |c| {
                 Ok((
                     setting(c, "account_cleanup_enabled")? == "1",
-                    span(c, "account_cleanup_days", 30)? / 86400,
+                    span(c, "account_cleanup_days", 365)? / 86400,
                     span(c, "account_cleanup_interval", 1)? / 86400,
                     n(&one(
                         c,
@@ -582,15 +500,11 @@ pub async fn overview(app: &App, action: &str) -> Result<Value> {
                 ))
             })
             .await?;
-            let rules = if app.cfg.free() {
-                format!(
-                    "Аккаунт и клиент 3x-ui удаляются, если {days} сут. не было активности в боте, кабинете и VPN. Это касается и бессрочных подписок.\n\nАдминистраторов, заблокированных пользователей и аккаунты без надёжных данных VPN пропускаем. Перед включением проверьте список."
-                )
-            } else {
-                "Сохраняются аккаунты администраторов и пользователей с положительным балансом, активной подпиской или незавершённым платежом.".to_owned()
-            };
+            let rules = format!(
+                "Через {days} сут. без получения или продления подписки удаляются аккаунт и клиенты 3x-ui. Если подписок не было, срок идёт с регистрации. Входы и VPN-трафик срок не меняют. Правило действует и для бессрочных подписок.\n\nАдминистраторов и пользователей с положительным балансом, блокировкой или незавершёнными операциями пропускаем."
+            );
             out = format!(
-                "<b>Очистка неактивных аккаунтов</b>\n{}\nУдалено за всё время — {total}.\n\n{rules}",
+                "<b>Очистка аккаунтов</b>\n{}\nУдалено за всё время — {total}.\n\n{rules}",
                 if enabled {
                     "Включена"
                 } else {
@@ -600,7 +514,7 @@ pub async fn overview(app: &App, action: &str) -> Result<Value> {
             kb = vec![
                 vec![btn("Автоматическая очистка", "admin_cfg:open:4")],
                 vec![
-                    btn(&format!("Неактивность · {days} сут."), "admin_cfg:open:5"),
+                    btn(&format!("Срок · {days} сут."), "admin_cfg:open:5"),
                     btn(&format!("Интервал · {interval} сут."), "admin_cfg:open:6"),
                 ],
                 vec![
@@ -634,7 +548,7 @@ pub async fn overview(app: &App, action: &str) -> Result<Value> {
         }
         "preview" => {
             let (p, batch) = db::run(&app.db, |c| {
-                let cutoff = now() - span(c, "account_cleanup_days", 30)?;
+                let cutoff = now() - span(c, "account_cleanup_days", 365)?;
                 Ok((Policy { cutoff, run: 0 }, candidates(c, 0, cutoff, 50)?))
             })
             .await?;

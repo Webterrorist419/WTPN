@@ -7,8 +7,7 @@ import { customization } from './config';
 import { Failure, Loading } from './components/Forms';
 
 const SecuritySurface = lazy(() => import('./SecuritySurface'));
-const securityRoutes = new Set(['login', 'register', 'claim-login', 'reset', 'request-email', 'verify-email',
-  'reset-email', 'reset-telegram', 'credentials', 'recovery', 'account']);
+const securityRoutes = new Set(['login', 'register', 'reset', 'credentials', 'recovery', 'account']);
 
 export function Surface() {
   const value = useApp();
@@ -25,7 +24,7 @@ export function Surface() {
   useLayoutEffect(() => { runtime.current!.update(state); });
   // Old signed custom publications retain their own pages. Login and recovery
   // must use the current platform, including when that publication predates logins.
-  const security = value.bootstrap.edition === "free" || value.route === "unsubscribe" || !value.session || securityRoutes.has(value.route);
+  const security = value.bootstrap.edition === "free" || !value.session || securityRoutes.has(value.route);
   useEffect(() => {
     let active = true, cleanup: (() => void) | undefined;
     const controller = new AbortController();

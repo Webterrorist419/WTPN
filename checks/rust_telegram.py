@@ -312,7 +312,7 @@ def server_setup_test(work,fixture):
         assert not db.execute("SELECT 1 FROM server_groups WHERE server_id=?",(sid,)).fetchone()
         assert not db.execute("SELECT 1 FROM servers WHERE id=?",(sid,)).fetchone()
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-    # Removing a populated offline server must not call or delete the remote clients.
+    # Offline panel. A normal removal must fail, then explicit local detachment must work.
     fixture.panel_ready=False
     ask = f"admin_sync:remove:{dest}"
     title, drop = confirm_for(ask,"admin_sync:drop:")
@@ -326,7 +326,10 @@ def server_setup_test(work,fixture):
         web_key=db.execute("INSERT INTO vpn_keys(user_id,server_id,panel_email,sub_id,tariff_id,traffic_used) VALUES(?,?,'site_old','web-sub',1,70)",(web_uid,dest)).lastrowid
     assert "устарело" in step(977,drop)[0]
     _,drop=confirm_for(ask,"admin_sync:drop:")
-    assert "Отвязано ключей — 3" in step(978,drop)[0]
+    refusal, alternatives = step(978,drop)
+    assert "не удалён" in refusal and f"admin_sync:force_confirm:{dest}" in alternatives, refusal
+    title, force = confirm_for(f"admin_sync:force_confirm:{dest}", "admin_sync:force:")
+    assert "без запросов" in title and "Отвязано ключей — 3" in step(976,force)[0]
     with sqlite3.connect(dbfile) as db:
         assert not db.execute("SELECT 1 FROM servers WHERE id=?",(dest,)).fetchone()
         assert db.execute("SELECT server_id,panel_email,sub_id,tariff_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(None,None,None,tid)
@@ -468,13 +471,13 @@ def run(executable, fixture):
             dashboard = outgoing.get(timeout=10)[1]["reply_markup"]["inline_keyboard"]
             assert [[b["callback_data"] for b in row] for row in dashboard] == [
                 ["admin_servers", "admin_payments"], ["admin_users", "admin_marketing"],
-                ["admin_bot_settings", "admin_modules"], ["admin_email:campaigns"], ["cmd_back_main"]]
+                ["admin_bot_settings", "admin_modules"], ["cmd_back_main"]]
             assert "admin_panel" in screen(746, 1, "admin_modules")[1]
             _, marketing = screen(747, 1, "admin_marketing")
-            assert list(marketing) == ["admin_email:campaigns", "admin_broadcast", "admin_refs", "admin_codes:promo",
+            assert list(marketing) == ["admin_broadcast", "admin_refs", "admin_codes:promo",
                                        "admin_codes:coupon", "admin_panel", "cmd_back_main"]
             _, settings = screen(4, 1, "admin_bot_settings")
-            assert "admin_email:config" in settings and len(settings) <= 11
+            assert "admin_email:config" not in settings and len(settings) <= 11
             assert "admin_telegram" not in settings
             assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
             assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
@@ -493,11 +496,9 @@ def run(executable, fixture):
                     if target.startswith("admin_flag:"):
                         switches.add(int(target.split(":")[-1]))
             assert fields == set(range(33)), fields
-            assert switches == {1, 2, 3, 4, 18}
+            assert switches == {3, 4, 18}, switches
             assert "admin_web" in screen(758, 1, "admin_cfg:open:19")[1]
             assert "admin_cleanup:open" in screen(759, 1, "admin_cfg:open:5")[1]
-            assert "admin_bot_settings" in screen(760, 1, "admin_flag:1")[1]
-            assert "admin_flag:1" in screen(761, 1, "admin_flag:1")[1]
             appearance = screen(762, 1, "admin_appearance")[1]
             assert "admin_pages" not in appearance and "Редактор страниц" not in str(appearance)
             assert "admin_edit_texts" in settings
@@ -923,7 +924,7 @@ def run(executable, fixture):
             assert "admin_cleanup:journal" in screen(570,1,"admin_cleanup:open")[1]
             assert "Журнал очистки" in screen(571,1,"admin_cleanup:journal")[0]
             with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
-                ids=[db.execute("INSERT INTO users(telegram_id,referral_code,last_activity_at,personal_balance) VALUES(?,?,1,?)",
+                ids=[db.execute("INSERT INTO users(telegram_id,referral_code,created_at,personal_balance) VALUES(?,?,datetime('now','-366 days'),?)",
                      (99201+i,"old"+str(i),i)).lastrowid for i in range(2)]
             preview=screen(572,1,"admin_cleanup:preview")[0]
             assert "ID "+str(ids[0])+" ·" in preview and "ID "+str(ids[1])+" ·" not in preview,preview

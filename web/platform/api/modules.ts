@@ -8,7 +8,7 @@ export interface ModuleCommandStatus<T> {
   operation_id: string; state: 'pending' | 'completed' | 'result_expired'; result: T | null; error_code: string | null;
 }
 
-/** A single facade on direct pages, Mini Apps and the administrator's application frame. */
+/** A single facade on direct pages and the administrator's application frame. */
 export function moduleApi(api: Api, moduleId: string) {
   const segment = (value: string) => {
     if (!/^[a-z][a-z0-9_]{0,63}$/.test(value)) throw new ApiError('invalid_request');

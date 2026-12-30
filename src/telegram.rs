@@ -789,7 +789,7 @@ pub async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) ->
         return render(app, uid, "demo_payment", json!({"payment":v})).await;
     }
     if v["presentation"] == "telegram_invoice" {
-        invoice::issue(app, uid, id, Some(chat)).await?;
+        invoice::issue(app, uid, id, chat).await?;
         return Ok(Value::Null);
     }
     let view = match s(&v["purpose"]) {

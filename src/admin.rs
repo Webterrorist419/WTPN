@@ -183,8 +183,8 @@ async fn inbounds(app: &App, chat: i64, cmd: &[&str], previous: &Value) -> Resul
 }
 pub(super) const FLAGS: &[&str] = &[
     "referral_enabled",
-    "web_telegram_login_enabled",
-    "web_recovery_email_enabled",
+    "", // retired flag IDs, keep existing payment callbacks stable
+    "",
     "coupon_auto_enabled",
     "coupon_lapsed_enabled",
     "stars_enabled",
@@ -215,9 +215,6 @@ pub async fn handle(
         "access_denied",
     )?;
     let area = command.split(':').next().unwrap_or_default();
-    if area == "admin_email" {
-        return mail::admin(app, chat, command, message, &previous).await;
-    }
     if app.cfg.free() && area == "admin_panel" {
         return db::run(&app.db, |c| edition::dashboard(c)).await;
     }
@@ -470,11 +467,11 @@ async fn dispatch(
             },
             "admin_flag"=>{
                 let index=args.get(1).and_then(|v|v.parse::<usize>().ok()).ok_or(Fault("invalid_request"))?;
-                let flag=*FLAGS.get(index).ok_or(Fault("invalid_request"))?;
+                let flag=*FLAGS.get(index).filter(|x|!x.is_empty()).ok_or(Fault("invalid_request"))?;
                 let on=setting(&tx,flag)?!="1";
                 if flag=="coupon_lapsed_enabled"{coupons::toggle(&tx,on)?;}else{set(&tx,flag,if on{"1"}else{"0"})?;}
                 tab=match index {
-                    1|2=>"admin_web",3|4=>"admin_coupons_auto",18=>"admin_notifications",
+                    3|4=>"admin_coupons_auto",18=>"admin_notifications",
                     _=>"admin_bot_settings",
                 };
             },
@@ -508,7 +505,7 @@ async fn dispatch(
             "admin_tariffname"=>{tx.execute("UPDATE tariffs SET name=? WHERE id=? AND system_type IS NULL AND is_deleted=0",params![text,id])?;tab="admin_tariff";},
             "admin_tariffprice"=>{let price=money(text)?;require(price>=0,"invalid_request")?;tx.execute("UPDATE tariffs SET price_minor=?,sale_currency=NULL,sale_price_minor=NULL WHERE id=? AND system_type IS NULL AND is_deleted=0",[price,id])?;tab="admin_tariff";},
             "admin_newuser"=>{let tid=text.parse::<i64>()?;require((1..1i64<<52).contains(&tid),"invalid_request")?;require(one(&tx,"SELECT id FROM users WHERE telegram_id=?",[tid])?.is_null(),"conflict")?;selected=db::user(&tx,&json!({"id":tid}),"")?;tab="admin_user";},
-            "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE merged_into_user_id IS NULL AND (telegram_id=?1 OR username=?2 COLLATE NOCASE OR '#'||id=?1 OR account_name=?1 COLLATE NOCASE OR EXISTS(SELECT 1 FROM vpn_keys k WHERE k.user_id=users.id AND (k.panel_email=?1 OR k.sub_id=?1 OR k.custom_name=?1 COLLATE NOCASE))) LIMIT 1",[text,text.trim_start_matches('@')])?["id"]);tab="admin_user";},
+            "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE merged_into_user_id IS NULL AND (telegram_id=?1 OR username=?2 COLLATE NOCASE OR '#'||id=?1 OR account_name=?1 COLLATE NOCASE OR id IN(SELECT user_id FROM account_credentials WHERE login=?1) OR EXISTS(SELECT 1 FROM vpn_keys k WHERE k.user_id=users.id AND (k.panel_email=?1 OR k.sub_id=?1 OR k.custom_name=?1 COLLATE NOCASE))) LIMIT 1",[text,text.trim_start_matches('@')])?["id"]);tab="admin_user";},
             "admin_ban"=>{tab="admin_user";},
             "admin_monthly"=>{tx.execute("UPDATE tariff_groups SET monthly_traffic_reset_enabled=? WHERE id=?",params![numeric(2)==1,id])?;tab="admin_group";},
             "admin_amount"=>{
@@ -537,7 +534,6 @@ async fn dispatch(
                 for (i,commands) in [["admin_servers","admin_payments"],["admin_users","admin_marketing"],["admin_bot_settings","admin_modules"]].into_iter().enumerate(){
                     buttons.push(commands.into_iter().enumerate().map(|(j,cmd)|btn(&tr(&format!("admin_misc.admin_main_menu_kb.{}",2*i+j+1)),cmd)).collect());
                 }
-                buttons.push(line("📧 Почта","admin_email:campaigns"));
             },
             "admin_servers"=>{
                 title=tr("admin_misc.admin_main_menu_kb.1");
@@ -662,6 +658,7 @@ async fn dispatch(
                 require(!u.is_null(),"not_found")?;
                 title=format!("#{} · {} @{}\n💳 {}",u["id"],u["telegram_id"],html(s(&u["username"])),amount(n(&u["personal_balance"])));
                 if app.cfg.free(){title=format!("#{} · {} @{}",u["id"],u["telegram_id"],html(s(&u["username"])));}
+                if let Some(login)=one(&tx,"SELECT login FROM account_credentials WHERE user_id=?",[selected])?["login"].as_str(){title.push_str(&format!("\nЛогин — <code>{}</code>",html(login)));}
                 if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
                 if u["is_bot_blocked"]==1{title.push_str("\n⛔ Пользователь заблокировал бота");}
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=? ORDER BY id DESC",[selected])?{
@@ -683,7 +680,6 @@ async fn dispatch(
                 buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}:{}",if u["is_banned"]==1{0}else{1})));
             },
             "admin_marketing"=>{
-                buttons.push(line("📧 Почта","admin_email:campaigns"));
                 title=tr("admin_misc.admin_main_menu_kb.4");
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_refs"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
@@ -699,15 +695,14 @@ async fn dispatch(
                 buttons.push(choices);
             },
             "admin_bot_settings"=>{
-                buttons.push(line("⚙️ Подключение SMTP","admin_email:config"));
                 if app.cfg.free(){buttons.push(line("❤️ Поддержка проекта","admin_donate"));}
                 title=tr("admin_misc.admin_main_menu_kb.5");
-                buttons.push(line(&tr("admin_settings.bot_settings_kb.2"),"admin_web"));
+                buttons.push(line("🌐 Настройки сайта","admin_web"));
                 buttons.push(line(&format!("🔗 Формат подписки · {}",subscriptions::Format::current(&tx)?.label()),"admin_sub_format"));
                 buttons.push(line("📱 Устройства и сроки","admin_limits"));
                 buttons.push(line("🔔 Уведомления","admin_notifications"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.5"),"admin_edit_texts"));
-                buttons.push(line("🕘 Очистка неактивных аккаунтов","admin_cleanup:open"));
+                buttons.push(line("🕘 Очистка аккаунтов","admin_cleanup:open"));
                 buttons.push(line(&tr("admin_settings.bot_settings_kb.3"),"admin_backup"));
             },
             "admin_addons"|"admin_web"|"admin_limits"|"admin_notifications"|"admin_telegram"|"admin_coupons_auto"|"admin_ref_options"=>{

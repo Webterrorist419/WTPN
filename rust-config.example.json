@@ -4,7 +4,7 @@
   "admin_ids": [],
   "language": "en",
   "database": "data/vpn_bot.db",
-  "telegram_api": ["https://api.telegram.org"],
-  "telegram_oauth": ["https://oauth.telegram.org"],
-  "smtp": null
+  "telegram_api": [
+    "https://api.telegram.org"
+  ]
 }

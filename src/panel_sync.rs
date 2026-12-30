@@ -304,7 +304,11 @@ async fn remove_server(
     let reply =
         |text: &str, back: &str| page(text, vec![vec![btn("⬅️ Назад", back), telegram::home(app)]]);
     let stale = "Подтверждение устарело или сервер изменился. Откройте карточку заново.";
-    if confirm && !(prev["sid"] == sid && args.get(3).is_some_and(|p| *p == prev["proof"])) {
+    if confirm
+        && !(prev["sid"] == sid
+            && (prev["force"] == true) == force
+            && args.get(3).is_some_and(|p| *p == prev["proof"]))
+    {
         return Ok(reply(stale, "admin_servers"));
     }
     let expected = prev["remove"].clone();
@@ -332,7 +336,7 @@ async fn remove_server(
         remember(
             app,
             chat,
-            json!({"remove":revision,"sid":sid,"proof":proof}),
+            json!({"remove":revision,"sid":sid,"proof":proof,"force":true}),
         )
         .await;
         return Ok(page(
@@ -342,7 +346,7 @@ async fn remove_server(
             vec![
                 vec![btn(
                     "Принудительно удалить",
-                    &format!("admin_sync:force_confirm:{sid}"),
+                    &format!("admin_sync:force:{sid}:{proof}"),
                 )],
                 vec![btn("Отмена", &card)],
             ],
@@ -436,7 +440,7 @@ async fn remove_server(
     .await;
     let warning = if count > 0 {
         format!(
-            "\nПривязано ключей — {count}. Бот автоматически отвяжет их и сохранит подписки и платежи. До подключения другого сервера ссылки в боте будут недоступны.\n⚠️ Клиенты в 3x-ui останутся. Старые ссылки могут продолжать работать."
+            "\nПривязано ключей — {count}. Бот автоматически отвяжет их и сохранит подписки и платежи.\n⚠️ Обычное удаление также удалит привязанных клиентов в 3x-ui. Чтобы оставить их на панели, выберите принудительное удаление."
         )
     } else {
         "\nПанель 3x-ui и её клиенты сохранятся.".to_owned()
@@ -450,7 +454,7 @@ async fn remove_server(
             )],
             vec![btn(
                 "Принудительно удалить",
-                &format!("admin_sync:force:{sid}:{proof}"),
+                &format!("admin_sync:force_confirm:{sid}"),
             )],
             vec![btn("Отмена", &card)],
         ],

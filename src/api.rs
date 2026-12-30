@@ -91,17 +91,11 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         Value::Null
     };
     let u = auth::current(app, h, post).await?;
-    if route.starts_with("auth/otp/")
-        || route.starts_with("account/contact")
-        || route == "auth/unsubscribe"
-    {
-        return mail::endpoint(app, route, h, u, b, post).await;
-    }
     if post && route == "client-import/resolve" {
         return Ok(Json(imports::resolve(app, &b)?).into_response());
     }
     if post && route.starts_with("account/telegram/link") {
-        return links::web(app, route, u, b, auth::device(h)).await;
+        return links::web(app, route, u, b).await;
     }
     if post && (route.starts_with("auth/") || route.starts_with("account/")) {
         return auth::handle(app, route, h, u, b).await;
@@ -248,19 +242,19 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
             ["bootstrap"]=>{
                 if state.cfg.free(){
                   let d=edition::donation(c)?;
-                  return Ok(json!({"api_version":1,"edition":"free","donation":d,"auth":auth::settings(c,&state.cfg)?,"modules":[],"features":{"subscriptions":true,"trial":false,"promotions":false,"referrals":false,"balance":false,"subscription_import":false,"support_chat":false,"payments":false,"traffic_purchase":false,"device_purchase":false,"paid_renewal":false,"free_subscription":setting(c,"free_enabled")?=="1","donations":d["enabled"]}}))
+                  return Ok(json!({"api_version":1,"edition":"free","donation":d,"auth":auth::settings(),"modules":[],"features":{"subscriptions":true,"trial":false,"promotions":false,"referrals":false,"balance":false,"subscription_import":false,"support_chat":false,"payments":false,"traffic_purchase":false,"device_purchase":false,"paid_renewal":false,"free_subscription":setting(c,"free_enabled")?=="1","donations":d["enabled"]}}))
                 }
                 let trial=offers(c,id)?.iter().any(|o|o["eligible"]==true);
                 let promo=!one(c,"SELECT id FROM promo_codes WHERE is_active=1 AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND (activation_limit IS NULL OR usage_count<activation_limit) LIMIT 1",[])?.is_null();
-                json!({"api_version":1,"edition":"commercial","auth":auth::settings(c,&state.cfg)?,"modules":modules::available(c,&state)?,"features":{"payments":true,"free_subscription":false,"donations":false,"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
+                json!({"api_version":1,"edition":"commercial","auth":auth::settings(),"modules":modules::available(c,&state)?,"features":{"payments":true,"free_subscription":false,"donations":false,"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
             },
             ["ui","settings"]=>ui_settings(c,&state)?,
-            ["auth","settings"]=>auth::settings(c,&state.cfg)?,
+            ["auth","settings"]=>auth::settings(),
             ["auth","session"]=>json!({"account_id":id,"telegram_id":u["telegram_id"],"source":u["source"],"expires_at":u["expires_at"]}),
             ["me"]=>{
                 let mut user=one(c,"SELECT id AS account_id,telegram_id,username,account_name,first_name,last_name,created_at FROM users WHERE id=?",[id])?;
-                let cred=one(c,"SELECT login,recovery_email FROM account_credentials WHERE user_id=?",[id])?;
-                user["credentials"]=json!({"present":!cred.is_null(),"login":cred["login"],"recovery_email":cred["recovery_email"],"telegram_recovery":!user["telegram_id"].is_null()});
+                let cred=one(c,"SELECT login FROM account_credentials WHERE user_id=?",[id])?;
+                user["credentials"]=json!({"present":!cred.is_null(),"login":cred["login"],"recovered":auth::recovered(&u)});
                 user
             },
             ["catalog"]=>catalog(c,id,sub_id,u["source"]=="site")?,

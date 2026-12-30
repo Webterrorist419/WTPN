@@ -1,4 +1,4 @@
-"""Isolated native module, file boundary, Mini App invoice and webhook replay tests."""
+"""Isolated native module, file boundary, payment and webhook replay tests."""
 import hashlib
 import hmac
 import json
@@ -11,7 +11,6 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -19,12 +18,11 @@ from rust_smoke import Browser, bot, origin
 from rust_telegram import Telegram, ThreadingHTTPServer, outgoing, screen
 
 
-def session(base, user):
+def session(base, user, dbpath):
     client = Browser(base)
-    fields = {"user": json.dumps({"id": user}), "auth_date": str(int(time.time()))}
-    key = hmac.digest(b"WebAppData",bot.encode(),"sha256")
-    fields["hash"] = hmac.digest(key, "\n".join(f"{k}={v}" for k,v in sorted(fields.items())).encode(),"sha256").hex()
-    assert client.call("auth/telegram",{"init_data":urlencode(fields)})["source"]=="mini_app"
+    identity = client.call("auth/register", dict(login=f"module_{user}", password=secrets.token_urlsafe(24)))
+    with sqlite3.connect(dbpath) as c:
+        c.execute("UPDATE users SET telegram_id=? WHERE id=?", (user,identity["account_id"]))
     return client
 
 
@@ -33,7 +31,7 @@ def verify(work, base, secret, payments):
     with sqlite3.connect(dbpath) as c:
         for key,value in [("custom_extensions_enabled","1"),("stars_enabled","1"),("referral_enabled","1"),("referral_reward_type","balance")]:
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",(key,value))
-    a,b=session(base,11),session(base,12)
+    a,b=session(base,11,dbpath),session(base,12,dbpath)
     assert a.call("bootstrap")["modules"][0]["id"]=="qa"
     route="modules/qa/"
     query=route+"queries/test"
@@ -83,14 +81,9 @@ def verify(work, base, secret, payments):
         time.sleep(.1)
     assert (tasks,events)==(2,1),(tasks,events)
     print("Signed webhook, deduplication, delayed task and event handler passed")
-    q=a.call("quotes",{"purpose":"balance_topup","nominal_amount_minor":12000,"payment_type":"stars"},idem="quote")
-    order=a.call("orders",{"quote_id":q["quote_id"]},idem="invoice")
-    method,invoice=outgoing.get(timeout=5)
-    assert method=="createInvoiceLink" and "chat_id" not in invoice
-    assert order["payment_url"]=="https://t.me/$test-"+invoice["payload"]
-    assert a.call("orders",{"quote_id":q["quote_id"]},idem="invoice")["payment_url"]==order["payment_url"]
-    assert outgoing.empty()
-    print("Mini App Stars invoice creation and link reuse passed")
+    denied = a.call("quotes", {"purpose":"balance_topup","nominal_amount_minor":12000,"payment_type":"stars"},
+                    idem="noWebInvoice", expected=409)
+    assert denied["code"] == "payment_method_unavailable"
     q=a.call("quotes",{"purpose":"balance_topup","nominal_amount_minor":12500,"payment_type":"ext_qa"},idem="externalQuote")
     payment=a.call("orders",{"quote_id":q["quote_id"]},idem="externalPayment")
     assert payment["status"]=="pending" and payment["payment_url"]=="https://example.invalid/"+payment["order_id"]

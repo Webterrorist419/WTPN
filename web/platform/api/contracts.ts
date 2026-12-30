@@ -1,15 +1,7 @@
 /** Public v1 read models. Commercial decisions are supplied by the server. */
 export interface AuthSettings {
-  email_login_available?: boolean;
-  email_recovery_available: boolean;
   password_recovery_available: boolean;
-  telegram_login_available?: boolean;
-}
-export interface PhoneVerification {
-  challenge_id: string; method: 'ucaller' | 'smsaero_mobile' | 'smsaero_sms';
-  state: 'code_required' | 'waiting' | 'confirmed' | 'failed' | 'unknown' | 'verified' | 'expired';
-  send_state: 'sent' | 'failed' | 'unknown'; expires_at: number; resend_at: number;
-  code_length: number | null; proof: string | null;
+  recovery_file: boolean;
 }
 export interface ModuleAvailability { module_id: string; version: string; api_version: number; state: string; }
 export interface Bootstrap { edition?: "free" | "commercial"; donation?: { enabled: boolean; title: string; url: string }; api_version: number; auth: AuthSettings; features: Record<string, boolean>; modules?: ModuleAvailability[]; }
@@ -18,7 +10,7 @@ export interface Profile {
   account_id: number; telegram_id: number | null; username: string | null;
   account_name?: string | null;
   first_name: string | null; last_name: string | null; created_at: string | null;
-  credentials: { present: boolean; login: string | null; recovery_email: string | null; telegram_recovery: boolean };
+  credentials: { present: boolean; login: string | null; recovered: boolean };
 }
 export interface Method { id: string; presentation: string; label?: string; }
 export interface Tariff {

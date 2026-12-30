@@ -18,7 +18,7 @@ async function prepare() {
   }
   status.textContent = text('preparing');
   try {
-    // The external browser need not share the Mini App's session. Authorization
+    // The external browser may have a separate session. Authorization
     // is the signed capability; ignore unrelated cabinet cookies explicitly.
     const response = await fetch('/api/v1/client-import/resolve', {
       method: 'POST', credentials: 'omit', cache: 'no-store',

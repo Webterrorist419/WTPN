@@ -1,7 +1,5 @@
 """Black-box compatibility checks against a disposable Linux process. Never uses production config."""
 import concurrent.futures
-import hashlib
-import hmac
 import json
 import os
 from pathlib import Path
@@ -14,7 +12,6 @@ import tempfile
 import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -94,7 +91,7 @@ def exercise(base, database):
     pw = secrets.token_urlsafe(24)
     credentials = {"login": "qa_user", "password": pw}
     a.call("auth/register", credentials, expected=403, custom={"Origin": "https://example.invalid"})
-    new = a.call("auth/register", {**credentials, "confirm_password": pw, "accept_terms": True})
+    new = a.call("auth/register", credentials)
     uid = new["account_id"]
     assert a.call("me")["account_id"] == uid
     for path in ["admin/ui/preview", "admin/ui/editor/state"]:
@@ -104,16 +101,35 @@ def exercise(base, database):
     a.call("auth/logout", {})
     a.call("auth/login", {**credentials, "password": "no"}, expected=401)
     assert a.call("auth/login", credentials)["account_id"] == uid
-    b.call("auth/password/reset", {**credentials, "code": new["recovery_code"]})
-    b.call("auth/password/reset", {**credentials, "code": new["recovery_code"]}, expected=401)
+    first = new["recovery_code"]
+    assert len(first) == 43 and first.encode() not in database.read_bytes()
+    def consume(session):
+        try:
+            return session.call("auth/recover", {"key": first})
+        except AssertionError as e:
+            assert e.args[0] == ("auth/recover", 401, "authentication_failed"), e
+    pair = [Browser(base), Browser(base)]
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(consume, pair))
+    assert results.count(None) == 1
+    b, restored = next((session, result) for session, result in zip(pair, results) if result)
+    assert restored["account_id"] == uid and restored["recovery_code"] != first
+    assert b.call("me")["credentials"]["recovered"]
     a.call("me", expected=401)
-    a.call("auth/login", credentials)
-    fields = {"user": json.dumps({"id": 481, "first_name": "QA"}), "auth_date": str(int(time.time()))}
-    key = hmac.digest(b"WebAppData", bot.encode(), "sha256")
-    fields["hash"] = hmac.digest(key, "\n".join(f"{k}={v}" for k, v in sorted(fields.items())).encode(), "sha256").hex()
-    b.call("auth/telegram", {"init_data": urlencode(fields) + "&user=1"}, expected=401)
-    assert b.call("auth/telegram", {"init_data": urlencode(fields)})["source"] == "mini_app"
-    assert b.call("me")["telegram_id"] == 481
+    Browser(base).call("auth/recover", {"key": first}, expected=401)
+    changed = {**credentials, "password": secrets.token_urlsafe(24)}
+    replacement = b.call("account/credentials", changed)["recovery_code"]
+    b.call("auth/logout", {})
+    Browser(base).call("auth/recover", {"key": restored["recovery_code"]}, expected=401)
+    a.call("auth/login", credentials, expected=401)
+    assert a.call("auth/login", changed)["account_id"] == uid
+    assert not a.call("me")["credentials"]["recovered"]
+    a.call("account/recovery/code", {"password": pw}, expected=401)
+    rotated = a.call("account/recovery/code", {"password": changed["password"]})["recovery_code"]
+    assert len(rotated) == 43 and rotated != replacement
+    b.call("auth/recover", {"key": replacement}, expected=401)
+    b.call("auth/register", dict(login="qa_other", password=pw))
+    print("File recovery, old key and session revocation, password change and key reissue passed")
     with sqlite3.connect(database) as db:
         db.execute("INSERT INTO tariffs(name,duration_days,group_id,price_minor,max_ips) VALUES('QA',3,1,100,2)")
         db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")

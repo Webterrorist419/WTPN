@@ -66,12 +66,13 @@ sleep(){ :; }
     run("install", "another", root, root/"another.json", fail=True)
     db = commercial/"data/vpn_bot.db"
     other = free/"data/vpn_bot.db"
+    # Build the actual pre-upgrade schema in this disposable installation.
+    db.unlink()
     with sqlite3.connect(db) as c:
-        # Reconstruct the previous schema before adding existing customer data.
-        for kind,name in re.findall(r"CREATE (TABLE|TRIGGER) (\w+)", Path("src/sql/142.sql").read_text())[::-1]:
-            c.execute(f"DROP {kind} {name}")
-        c.execute("DELETE FROM settings WHERE key IN ('wtpn_edition','client_namespace')")
-        c.execute("UPDATE schema_version SET version=141")
+        for version in [134,135,136,137,139,140,141,142]:
+            c.executescript((Path(__file__).resolve().parents[1]/f"src/sql/{version}.sql").read_text())
+        c.execute("UPDATE schema_version SET version=142")
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('installation_language','ru'),('mail_options','obsolete')")
         uid=c.execute("INSERT INTO users(telegram_id,referral_code,personal_balance) VALUES(321,'abc',1234)").lastrowid
         c.execute("INSERT INTO servers(name,host,port,web_base_path,login,password,protocol) VALUES('Local','127.0.0.1',8888,'/qa/','','','http')")
         c.execute("INSERT INTO vpn_keys(user_id,tariff_id,traffic_used,server_id,panel_email,sub_id) VALUES(?,1,123,1,'qa','preserve')",(uid,))
@@ -79,11 +80,14 @@ sleep(){ :; }
     free_before = other.read_bytes()
     run("upgrade","prod",root)
     assert free_before == other.read_bytes()
-    backup, = db.parent.glob("vpn_bot.v141.*.bak")
-    for path, version in [(db,142),(backup,141)]:
+    backup, = db.parent.glob("vpn_bot.v142.*.bak")
+    for path, version in [(db,143),(backup,142)]:
         with sqlite3.connect(path) as c:
             assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
             assert c.execute("SELECT version FROM schema_version").fetchone()==(version,)
+            assert bool(c.execute("SELECT 1 FROM settings WHERE key='mail_options'").fetchone()) == (version==142)
+            if version==143:
+                assert c.execute("SELECT last_subscription_at FROM users WHERE id=?", (uid,)).fetchone()[0] > 0
             assert c.execute("SELECT u.id,telegram_id,personal_balance,referral_code,traffic_used,sub_id FROM vpn_keys k JOIN users u ON u.id=k.user_id").fetchone()==(uid,321,1234,"abc",123,"preserve")
         c.close()
     before = db.read_bytes()
@@ -92,7 +96,7 @@ sleep(){ :; }
     run("remove","free-prod","free-prod")
     assert not free.exists() and before==db.read_bytes()
     assert "prod" in run("list")
-    print("Both editions installed, v141 backup and data verified, isolated upgrade and removal OK")
+    print("Both editions installed, v142 backup and data verified, isolated upgrade and removal OK")
 
 
 if __name__ == "__main__":

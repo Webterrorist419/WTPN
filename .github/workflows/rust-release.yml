@@ -39,9 +39,9 @@ jobs:
         run: python3 checks/rust_smoke.py "target/$TARGET/release/wtpn"
       - name: Check Telegram polling and access controls
         run: python3 checks/rust_telegram.py "target/$TARGET/release/wtpn"
-      - name: Verify native modules, webhook queue and Mini App invoices
+      - name: Verify native modules, webhook queue and payments
         run: python3 -B checks/rust_modules.py "target/$TARGET/release/wtpn"
-      - name: Exercise free, commercial, migration and mail
+      - name: Exercise free, commercial, migration and website accounts
         run: |
           python3 -B checks/rust_editions.py "target/$TARGET/release/wtpn"
           python3 -B checks/rust_instances.py "target/$TARGET/release/wtpn"

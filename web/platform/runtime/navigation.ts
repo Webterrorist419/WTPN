@@ -18,16 +18,15 @@ export function parentRoute(route: string) {
   if (['subscription', 'purchase', 'operation', 'trials'].includes(page)) return 'subscriptions';
   if (page === 'payment') return 'payments';
   if (['credentials', 'telegram-link', 'recovery'].includes(page)) return 'account';
-  if (page === 'reset-telegram') return 'recovery';
   if (['account', 'payments', 'balance', 'promotion', 'referrals', 'import', 'help'].includes(page)) return 'more';
-  if (['register', 'reset', 'claim-login', 'request-email', 'reset-email', 'verify-email'].includes(page)) return 'login';
+  if (['register', 'reset'].includes(page)) return 'login';
   return 'home';
 }
 
 export function navigationSection(route: string) {
   const page = route.split('/')[0];
   if (['connect', 'trials', 'purchase', 'renewal', 'subscription', 'devices', 'hosts', 'history', 'operation'].includes(page)) return 'subscriptions';
-  if (['account', 'help', 'payment', 'payments', 'balance', 'promotion', 'referrals', 'import', 'credentials', 'telegram-link', 'recovery', 'reset-telegram'].includes(page)) return 'more';
+  if (['account', 'help', 'payment', 'payments', 'balance', 'promotion', 'referrals', 'import', 'credentials', 'telegram-link', 'recovery'].includes(page)) return 'more';
   return page;
 }
 

@@ -11,7 +11,7 @@ fn predicate(mask: u16, mail: bool) -> Result<String> {
     require(mask < if mail { 32 } else { 512 }, "invalid_request")?;
     let mut sql = "u.merged_into_user_id IS NULL".to_string();
     if mail {
-        sql.push_str(" AND u.is_banned=0 AND u.deletion_pending=0 AND u.is_bot_blocked=0 AND u.telegram_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM contact e WHERE e.user_id=u.id AND e.telegram=0)");
+        sql.push_str(" AND u.is_banned=0 AND u.deletion_pending=0 AND u.is_bot_blocked=0 AND u.telegram_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM telegram_preferences e WHERE e.user_id=u.id AND e.telegram=0)");
     }
     for (i,test) in [
         ACTIVE.to_owned(),

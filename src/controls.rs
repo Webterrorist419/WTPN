@@ -19,7 +19,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     ("account_cleanup_enabled", "Автоудаление аккаунтов", "0|1"),
     (
         "account_cleanup_days",
-        "Срок неактивности аккаунта, дней",
+        "Без получения или продления подписки, дней",
         "1..3650",
     ),
     (
@@ -161,11 +161,7 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
             "admin_bot_settings",
             &[(18, "Уведомлять об удалении ключа")],
         ),
-        "admin_web" => (
-            "🌐 Веб и Mini App",
-            "admin_bot_settings",
-            &[(1, "Вход через Telegram"), (2, "Восстановление по почте")],
-        ),
+        "admin_web" => ("🌐 Настройки сайта", "admin_bot_settings", &[]),
         "admin_telegram" => ("⚙️ Параметры Telegram", "admin_bot_settings", &[]),
         "admin_coupons_auto" => (
             "🎫 Автоматические купоны",

@@ -213,21 +213,19 @@ impl Ui {
             || relative == Some("index.html")
             || path == self.frame_path
         {
-            let (scripts, scope, content) = if path == self.frame_path {
+            let (scope, content) = if path == self.frame_path {
                 (
-                    "",
                     "'none'; frame-src 'none'; worker-src 'none'; sandbox allow-scripts allow-forms",
                     self.frame.clone(),
                 )
             } else {
                 (
-                    " https://telegram.org https://oauth.telegram.org",
                     "'self'; media-src blob:; frame-src 'self'; worker-src 'self'",
                     self.index.clone(),
                 )
             };
             let csp = format!(
-                "default-src 'none'; script-src 'self'{scripts}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src {scope}; form-action 'none'; base-uri 'none'; frame-ancestors 'self' https://web.telegram.org"
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src {scope}; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
             );
             (
                 [

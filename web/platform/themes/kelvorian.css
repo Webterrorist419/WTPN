@@ -1,4 +1,4 @@
-/* Kelvorian palette for the website and Telegram Mini App. */
+/* Kelvorian palette for the website. */
 @layer base {
   html[data-kelvorian-theme="dark"] {
     --kelvorian-bg: #0b0b0b;

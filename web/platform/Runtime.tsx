@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ApiError } from './api/client';
 import { HttpApi } from './api/http';
+import { KeyReceipt, downloadKey } from '../src/pages/Security';
 import type { Bootstrap, Session, UiSettings } from './api/contracts';
 import { Failure, Loading } from './components/Forms';
 import { AppContext, BackContext, type AppContextValue } from './runtime/context';
@@ -12,7 +13,6 @@ import { Surface } from './Surface';
 import { announceSessionChange, configureStorage, forgetAccounts, logoutPending, observeSessionChange, remember, savedTheme, stored, syncGeneration } from './runtime/storage';
 import { observeUiVersion, registerShell, updateShell } from './runtime/versions';
 import type { Preset, Theme } from './model';
-import { loginWithTelegram } from './runtime/telegram-login';
 import { bindInstallationLanguage } from './i18n/runtime';
 
 export function Runtime({ environment }: { environment: Environment }) {
@@ -23,6 +23,7 @@ export function Runtime({ environment }: { environment: Environment }) {
   useMemo(() => { configureStorage(customization.instance_id); syncGeneration(); }, []);
   const api = useMemo(() => new AccountApi(new HttpApi()), []);
   const { route, navigate, back, reset, section } = useNavigation(false);
+  const [file, setFile] = useState<{code: string; recovered: boolean}>();
   const [session, setSession] = useState<Session | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap>();
   const [settings, setSettings] = useState<UiSettings>();
@@ -64,7 +65,6 @@ export function Runtime({ environment }: { environment: Environment }) {
       const initial = await api.request<Bootstrap>('/bootstrap');
       const presentation = await api.request<UiSettings>('/ui/settings');
       if (!localLogout) {
-        // Existing sessions remain valid. New Mini App sessions use email OTP.
         try { identity = await api.request<Session>('/auth/session'); } catch (failure) { if (!(failure instanceof ApiError && failure.status === 401)) throw failure; }
       }
       if (!active) return;
@@ -91,7 +91,7 @@ export function Runtime({ environment }: { environment: Environment }) {
   }, [api, environment, attempt, bindSession, refresh]);
   useEffect(() => {
     const network = () => { setOffline(!navigator.onLine); if (navigator.onLine) { setCachedAt(undefined); setAttempt(value => value + 1); } };
-    const expired = () => { forgetAccounts(); api.setAccount(null); setSession(null); setCachedAt(undefined); };
+    const expired = () => { forgetAccounts(); api.setAccount(null); setSession(null); setFile(undefined); setCachedAt(undefined); };
     const accountChanged = () => { expired(); if (navigator.onLine) setAttempt(value => value + 1); };
     const cached = (event: Event) => setCachedAt((event as CustomEvent<number>).detail);
     const recovered = () => { if (navigator.onLine) { setOffline(false); setCachedAt(undefined); } };
@@ -111,10 +111,6 @@ export function Runtime({ environment }: { environment: Environment }) {
     root.style.colorScheme = theme;
     if (environment.kind === 'native') return;
     root.dataset.kelvorianTheme = theme;
-    if (environment.kind === 'telegram') {
-      const palette = getComputedStyle(root);
-      environment.setChrome?.(palette.getPropertyValue('--canvas').trim(), palette.getPropertyValue('--surface').trim());
-    }
     return () => { delete root.dataset.kelvorianTheme; };
   }, [environment, theme]);
   useEffect(() => {
@@ -152,7 +148,6 @@ export function Runtime({ environment }: { environment: Environment }) {
   if (loading || loggingOut) return <div className="system-ui" data-preset={preset} data-theme={theme}><Loading /></div>;
   if (error || !bootstrap || !settings) return <div className="system-ui" data-preset={preset} data-theme={theme}><Failure error={error} retry={() => setAttempt(value => value + 1)} /></div>;
   const value: AppContextValue = { api, environment, session, bootstrap, settings, route: path, param, revision, refresh,
-    loginWithTelegram: async () => { if (environment.kind === "telegram") return; const identity = await loginWithTelegram(api); if (identity) value.authenticated(identity); },
     navigate, preset, theme, preview: false, section, back, launch, storage: applicationStorage,
     status: { offline, cachedAt, newUi, updating },
     update: async () => { setUpdating(true); try { await updateShell(); } finally { setUpdating(false); } },
@@ -161,13 +156,16 @@ export function Runtime({ environment }: { environment: Environment }) {
       setTheme(nextTheme); savedTheme(session?.account_id, nextTheme);
     },
     authenticated: identity => {
+      setFile(identity.recovery_code ? { code: identity.recovery_code, recovered: path === 'reset' } : undefined);
+      if (identity.recovery_code) downloadKey(identity.recovery_code);
+      identity = { account_id: identity.account_id, telegram_id: identity.telegram_id, source: identity.source, expires_at: identity.expires_at };
       logoutPending(false); bindSession(identity); remember('ui-settings', settings);
       setTheme(savedTheme(identity.account_id));
       announceSessionChange(); setStorageRevision(value => value + 1); refresh(); reset('home');
       api.request<Bootstrap>('/bootstrap').then(result => { setBootstrap(result); remember('bootstrap', result); }, setError);
     },
     logout: async () => {
-      setLoggingOut(true);
+      setFile(undefined); setLoggingOut(true);
       logoutPending(true);
       try { await api.request('/auth/logout', 'POST'); logoutPending(false); }
       catch (error) { if (error instanceof ApiError && error.status === 401) logoutPending(false); else throw error; }
@@ -175,6 +173,7 @@ export function Runtime({ environment }: { environment: Environment }) {
     },
   };
   return <BackContext.Provider value={back}><AppContext.Provider value={value}>
+    {file && session && <KeyReceipt {...file} done={() => setFile(undefined)} />}
     <Surface key={session?.account_id ?? 'anonymous'} />
   </AppContext.Provider></BackContext.Provider>;
 }

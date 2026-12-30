@@ -19,7 +19,7 @@ export const appText = {
   get requestVerification() { return _tr("app.requestVerification"); }, get requestCall() { return _tr("app.requestCall"); }, get repeatVerification() { return _tr("app.repeatVerification"); },
   get checkVerification() { return _tr("app.checkVerification"); },
   get resetDone() { return _tr("app.resetDone"); }, get saved() { return _tr("app.saved"); }, get account() { return _tr("app.account"); },
-  get telegramLogin() { return _tr("app.telegramLogin"); },
+
   get accountPhone() { return _tr("app.accountPhone"); }, get phoneMissing() { return _tr("app.phoneMissing"); }, telegram: 'Telegram', get telegramConnected() { return _tr("app.telegramConnected"); }, get telegramUnlinked() { return _tr("app.telegramUnlinked"); },
   get mergeWarning() { return _tr("app.mergeWarning"); },
   get telegramLink() { return _tr("app.telegramLink"); }, get telegramLinked() { return _tr("app.telegramLinked"); }, get openTelegram() { return _tr("app.openTelegram"); },
@@ -65,13 +65,14 @@ export const appText = {
 };
 
 const errors: Record<string, string> = {
+  get invalid_key_file() { return _tr("app.invalid_key_file"); },
   get login_invalid() { return _tr("app.login_invalid"); },
   get password_mismatch() { return _tr("app.password_mismatch"); },
   get terms_required() { return _tr("app.terms_required"); },
   get login_unavailable() { return _tr("app.login_unavailable"); },
   get registration_failed() { return _tr("app.registration_failed"); },
-  get email_invalid() { return _tr("app.email_invalid"); },
-  get recovery_unavailable() { return _tr("app.recovery_unavailable"); },
+
+
 
   get module_result_expired() { return _tr("app.module_result_expired"); },
   get module_operation_pending() { return _tr("app.module_operation_pending"); },
@@ -80,8 +81,8 @@ const errors: Record<string, string> = {
   get file_not_found() { return _tr("app.file_not_found"); }, get request_too_large() { return _tr("app.request_too_large"); },
   get authentication_required() { return appText.sessionExpired; }, get authentication_failed() { return _tr("app.authentication_failed"); },
   get telegram_authentication_failed() { return _tr("app.telegram_authentication_failed"); },
-  get telegram_login_unavailable() { return _tr("app.telegram_login_unavailable"); },
-  get telegram_login_popup_blocked() { return _tr("app.telegram_login_popup_blocked"); },
+
+
   get phone_invalid() { return _tr("app.phone_invalid"); }, get password_invalid() { return _tr("app.password_invalid"); },
   get phone_in_use() { return _tr("app.phone_in_use"); },
   get verification_unavailable() { return _tr("app.verification_unavailable"); },

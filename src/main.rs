@@ -24,7 +24,6 @@ mod jobs;
 mod keys;
 mod lifecycle;
 mod links;
-mod mail;
 mod module_jobs;
 mod modules;
 mod notices;
@@ -104,8 +103,8 @@ fn fault(e: anyhow::Error) -> Response {
         | "authentication_failed"
         | "telegram_authentication_failed"
         | "reauthentication_required" => 401,
-        "invalid_request" | "login_invalid" | "email_invalid" | "password_invalid"
-        | "password_mismatch" | "terms_required" | "promo_invalid" => 422,
+        "invalid_request" | "login_invalid" | "password_invalid" | "password_mismatch"
+        | "terms_required" | "promo_invalid" => 422,
         "credentials_changed"
         | "login_unavailable"
         | "registration_failed"
@@ -221,9 +220,6 @@ async fn main() -> Result<()> {
         println!("{}", std::fs::canonicalize(file)?.display());
         return Ok(());
     }
-    if args == ["--smtp"] {
-        return mail::setup(&mut conn, &cfg).await;
-    }
     let namespace = edition::init(&mut conn, &cfg)?;
     let lang = setting(&conn, "installation_language")?;
     // A restored database may belong to another installation.
@@ -276,7 +272,7 @@ async fn main() -> Result<()> {
     }
     if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
-        println!("schema=142 language={lang} port={port}");
+        println!("schema=143 language={lang} port={port}");
         return Ok(());
     }
     let app = Arc::new(Runtime {
@@ -311,13 +307,12 @@ async fn main() -> Result<()> {
                 .layer(axum::extract::DefaultBodyLimit::max(uploads::MAX + 65536)),
         )
         .with_state(app.clone());
-    tokio::spawn(mail::worker(app.clone()));
     if !offline {
         telegram::identify(&app)
             .await
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
-        if app.cfg.free() {
-            // Recover temporary FREE cleanup locks left by an interrupted sweep.
+        {
+            // Recover temporary cleanup locks left by an interrupted sweep.
             db::run(&app.db, |c| {
                 c.execute(
                     "UPDATE users SET deletion_pending=0,auto_deletion_pending=0
@@ -327,7 +322,8 @@ async fn main() -> Result<()> {
                 Ok(())
             })
             .await?;
-        } else {
+        }
+        if !app.cfg.free() {
             provider::start(app.clone()).await?;
         }
         tokio::spawn(telegram::listen(app.clone()));

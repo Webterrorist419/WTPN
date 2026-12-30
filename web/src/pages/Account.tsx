@@ -11,8 +11,7 @@ import { text } from '../i18n/runtime';
 
 export function Account() {
   const back = useBack();
-  const { navigate, logout, bootstrap, environment } = useApp();
-  const mini = environment.kind === 'telegram';
+  const { navigate, logout, bootstrap } = useApp();
   const state = useResource<Profile>('/me');
   const action = useAction();
   return <><PageHeading title={t.account} back={back} /><div className="account-page">
@@ -21,14 +20,14 @@ export function Account() {
         <h2>{(!profile.telegram_id && profile.account_name) || profile.first_name || profile.username || `${t.account} ${profile.account_id}`}</h2>
       </div>
       <dl className="account-details">
-        {!mini && <div><dt>{text('app.loginName')}</dt><dd><bdi>{profile.credentials.login ?? '—'}</bdi></dd></div>}
+        <div><dt>{text('app.loginName')}</dt><dd><bdi>{profile.credentials.login ?? '—'}</bdi></dd></div>
         <div><dt>{t.telegram}</dt><dd><Badge tone={profile.telegram_id ? 'success' : 'neutral'}>{profile.telegram_id ? t.telegramConnected : t.telegramUnlinked}</Badge>
           {profile.telegram_id && profile.username && <bdi dir="ltr" className="muted">@{profile.username}</bdi>}
         </dd></div>
       </dl>
       <div className="account-actions">
-        {!mini && <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={t.credentials} onClick={() => navigate('credentials')} />}
-        {!mini && <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={text('app.recoverySettings')} onClick={() => navigate('recovery')} />}
+        <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={t.credentials} onClick={() => navigate('credentials')} />
+        <RowButton icon={<LockKeyhole size={22} aria-hidden="true" />} title={text('app.recoverySettings')} onClick={() => navigate('recovery')} />
         {!profile.telegram_id && <RowButton icon={<Send size={22} aria-hidden="true" />} title={t.telegramLink} onClick={() => navigate('telegram-link')} />}
         {bootstrap.edition !== "free" && <RowButton icon={<Download size={22} aria-hidden="true" />} title={t.import} onClick={() => navigate('import')} />}
       </div>

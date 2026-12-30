@@ -10,7 +10,6 @@ export interface AppContextValue {
   api: Api; environment: Environment; session: Session | null; bootstrap: Bootstrap; settings: UiSettings;
   navigate: (route: string) => void; route: string; param: string; revision: number;
   refresh: () => void; authenticated: (session: Session) => void; logout: () => Promise<void>;
-  loginWithTelegram: () => Promise<void>;
   preset: Preset; theme: Theme; setTheme: (theme: Theme) => void;
   preview: boolean;
   section: string; back: () => void;

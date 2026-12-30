@@ -16,8 +16,8 @@ function userPath(value: unknown): string {
   const prefix = path.split('/')[1];
   if (!['auth', 'account', 'bootstrap', 'me', 'ui', 'catalog', 'trial-offers', 'trials', 'subscriptions', 'subscription-imports',
     'key-operations', 'balance', 'payments', 'referrals', 'help', 'quotes', 'orders', 'promotions', 'promo', 'modules'].includes(prefix)
-    || prefix === 'auth' && !['/auth/settings', '/auth/session', '/auth/login', '/auth/register', '/auth/logout',
-      '/auth/legacy/claim', '/auth/email/request', '/auth/email/verify', '/auth/password/reset'].includes(path)
+    || prefix === 'auth' && !['/auth/settings', '/auth/session', '/auth/logout'].includes(path)
+    || prefix === 'account' && !path.startsWith('/account/telegram/link')
     || prefix === 'ui' && path !== '/ui/settings') throw new ApiError('access_denied');
   return value;
 }
@@ -26,7 +26,7 @@ function publicResult(value: unknown): unknown {
   // The server's ordinary session DTO may include CSRF after authentication.
   // SDK callers need only its public identity fields.
   if (value && typeof value === 'object' && !Array.isArray(value) && 'account_id' in value && 'source' in value) {
-    const { csrf: _csrf, token: _token, ...identity } = value as Record<string, unknown>;
+    const { csrf: _csrf, token: _token, recovery_code: _recovery, ...identity } = value as Record<string, unknown>;
     return identity;
   }
   return value;
@@ -65,7 +65,6 @@ export async function dispatch(value: AppContextValue, method: RuntimeMethod, ar
     case 'refresh': return value.refresh();
     case 'authenticated': return value.authenticated(await value.api.request('/auth/session'));
     case 'logout': return value.logout();
-    case 'loginWithTelegram': return value.loginWithTelegram();
     case 'setTheme': if (first !== 'light' && first !== 'dark') throw new ApiError('invalid_request'); return value.setTheme(first);
     case 'storage.set': return value.storage.set(text(first), second);
     case 'copy': return value.environment.copy(text(first));

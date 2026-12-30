@@ -178,11 +178,7 @@ pub fn apply(c: &mut Connection, cfg: &Config, port: u16) -> Result<()> {
     Ok(())
 }
 pub async fn menu(app: &App) -> Result<()> {
-    let menu = if app.ui.is_some() {
-        json!({"type":"web_app","text":"🌐","web_app":{"url":app.origin}})
-    } else {
-        json!({"type":"default"})
-    };
+    let menu = json!({"type":"commands"});
     telegram::call(app, "setChatMenuButton", json!({"menu_button":menu})).await?;
     Ok(())
 }

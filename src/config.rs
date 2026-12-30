@@ -1,15 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Smtp {
-    pub host: String,
-    pub port: u16,
-    pub tls: String,
-    pub from: String,
-    pub username: String,
-    pub password: String,
-}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -20,21 +11,26 @@ pub struct Config {
     pub language: String,
     pub database: PathBuf,
     pub telegram_api: Vec<String>,
-    pub telegram_oauth: Vec<String>,
-    pub smtp: Option<Smtp>,
     #[serde(default)]
     pub web_origin: Option<String>,
     #[serde(default)]
     pub web_port: Option<u16>,
 }
 pub fn read(file: &Path) -> Result<Config> {
-    let mut cfg: Config = serde_json::from_slice(&std::fs::read(file)?)
-        .map_err(|_| anyhow!("invalid configuration JSON"))?;
+    let mut raw: Value =
+        serde_json::from_slice(&std::fs::read(file)?).context("invalid configuration JSON")?;
+    // Accept old instance files without retaining or re-serializing retired options.
+    if let Some(fields) = raw.as_object_mut() {
+        fields.remove("smtp");
+        fields.remove("telegram_oauth");
+    }
+    let mut cfg: Config =
+        serde_json::from_value(raw).map_err(|_| anyhow!("invalid configuration JSON"))?;
     if let Ok(mode) = std::env::var("WTPN_EDITION") {
         cfg.edition = serde_json::from_value(json!(mode))?;
     }
     db::seed(&cfg.language, false)?;
-    for item in cfg.telegram_api.iter().chain(&cfg.telegram_oauth) {
+    for item in &cfg.telegram_api {
         let url = url::Url::parse(item)?;
         ensure!(
             url.scheme() == "https"
@@ -44,10 +40,7 @@ pub fn read(file: &Path) -> Result<Config> {
             "HTTPS required"
         );
     }
-    ensure!(
-        !cfg.telegram_api.is_empty() && !cfg.telegram_oauth.is_empty(),
-        "missing Telegram endpoint"
-    );
+    ensure!(!cfg.telegram_api.is_empty(), "missing Telegram endpoint");
     Ok(cfg)
 }
 // Read manager-generated literals without evaluating user code, imports or expressions.
@@ -145,21 +138,6 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
             Some(v) => Ok(serde_json::from_value(v)?),
         }
     };
-    let host = get("RECOVERY_SMTP_HOST", "")?;
-    let smtp = if host.is_empty() {
-        None
-    } else {
-        Some(Smtp {
-            host,
-            port: serde_json::from_value(
-                literal(&src, "RECOVERY_SMTP_PORT")?.unwrap_or(json!(587)),
-            )?,
-            tls: get("RECOVERY_SMTP_TLS", "starttls")?,
-            from: get("RECOVERY_SMTP_FROM", "")?,
-            username: get("RECOVERY_SMTP_USERNAME", "")?,
-            password: get("RECOVERY_SMTP_PASSWORD", "")?,
-        })
-    };
     let metadata = file
         .parent()
         .and_then(Path::parent)
@@ -192,8 +170,6 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
         language: get("INSTALLATION_LANGUAGE", "en")?,
         database: "data/vpn_bot.db".into(),
         telegram_api: urls("TELEGRAM_API_URL", "https://api.telegram.org")?,
-        telegram_oauth: urls("TELEGRAM_OAUTH_URL", "https://oauth.telegram.org")?,
-        smtp,
         web_origin,
         web_port,
     };

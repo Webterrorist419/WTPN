@@ -510,15 +510,6 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
         _ => "link",
     };
     if v["status"] == "pending"
-        && presentation == "telegram_invoice"
-        && v["terms_source"] == "mini_app"
-        && action == "start"
-        && s(&v["payment_url"]).is_empty()
-    {
-        invoice::issue(app, uid, id, None).await?;
-        v = fetch(app, uid, id).await?;
-    }
-    if v["status"] == "pending"
         && (matches!(action, "start" | "check")
             || (action == "recover" && !v["provider_payment_id"].is_null()))
         && presentation == "link"

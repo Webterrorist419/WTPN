@@ -2,7 +2,7 @@
 # Native binary installer. Run with bash, as root on the target machine.
 set -euo pipefail
 umask 077
-default_release=rust-v0.2.8
+default_release=rust-v0.3.0
 fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
@@ -408,7 +408,7 @@ valid_site_host(){
 web_menu(){
     local selected=$1 host mode first second v4 v6 default6='-'
     while true; do
-        read -rp '🌐 Ваш домен сайта и Mini App (Enter — пропустить) > ' host || return 0
+        read -rp '🌐 Ваш домен сайта (Enter — пропустить) > ' host || return 0
         [[ -n $host ]] || return 0
         host=${host,,}
         host=${host#https://}
@@ -416,7 +416,7 @@ web_menu(){
         valid_site_host "$host" && break
         printf 'Введите свой домен без пути и порта, например vpn.example.org.\n'
     done
-    printf 'Сайт и Mini App будут использовать https://%s\n' "$host"
+    printf 'Сайт будет использовать https://%s\n' "$host"
     cat <<'WTPN_TLS'
 ╭────────────────────────────────────────────╮
 │  🔐  Настройка HTTPS                       │
@@ -450,13 +450,12 @@ WTPN_TLS
         read -rp 'Закрытый ключ > ' second || return 0
         run_action web "$selected" "$host" pem "$first" "$second" "$v4" "$v6"
     else
-        read -rp 'Адрес электронной почты > ' first || return 0
+        read -rp "Контакт для сертификата Let's Encrypt > " first || return 0
         read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " second || return 0
         if [[ $second == ДА ]]; then run_action web "$selected" "$host" acme "$first" --accept-tos "$v4" "$v6"; fi
     fi
 }
 menu() {
-    local choice action name selected source tmp lang admins token port edition email_choice
     while true; do
         cat <<'WTPN_MENU'
 
@@ -470,13 +469,12 @@ menu() {
 │   5  🔄  Перезапустить                     │
 │   6  📜  Журнал                            │
 ├────────────────────────────────────────────┤
-│   7  🌐  Домен сайта и Mini App            │
+│   7  🌐  Домен сайта                       │
 │   8  🌙  Отключить сайт                    │
 ├────────────────────────────────────────────┤
 │   9  📥  Обновить                          │
 │  10  🕒  Откатить обновление               │
 │  11  💾  Восстановить базу                 │
-│  14  📧  Почтовый сервер SMTP              │
 │  15  💾  Создать копию базы                │
 ├────────────────────────────────────────────┤
 │  12  🧹  Удалить один экземпляр            │
@@ -499,7 +497,7 @@ WTPN_MENU
                     for selected in "${removable[@]}"; do run_action remove "$selected" "${selected#*/}" || break; done
                 fi
                 continue ;;
-            1|3|4|5|6|7|8|9|10|11|12|14|15) ;;
+            1|3|4|5|6|7|8|9|10|11|12|15) ;;
             *) continue ;;
         esac
         if [[ $choice == 1 ]]; then
@@ -563,20 +561,17 @@ EDITIONS
                 fi
                 tmp=$(mktemp)
                 trap 'rm -f -- "$tmp"' EXIT
-                printf '{"edition":"%s","bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_port":%s}\n' "$edition" "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
+                printf '{"edition":"%s","bot_token":"%s","admin_ids":[%s],"language":"%s","database":"data/vpn_bot.db","telegram_api":["https://api.telegram.org"],"web_port":%s}\n' "$edition" "$token" "$admins" "$lang" "${port:-null}" > "$tmp"
                 unset token
                 if run_action install "$name" "$source" "$tmp"; then
                     rm -f -- "$tmp"; trap - EXIT
                     web_menu "wtpn/$name" || :
-                    read -rp 'Настроить электронную почту сейчас? 1. Да  2. Позже [2] > ' email_choice
-                    if [[ $email_choice == 1 ]]; then run_action smtp "wtpn/$name" || :; fi
                 else
                     rm -f -- "$tmp"; trap - EXIT
                 fi ;;
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
                 run_action "$action" "$selected" || : ;;
-            14) run_action smtp "$selected" || : ;;
             15) run_action backup "$selected" || : ;;
             7) web_menu "$selected" || : ;;
             8) run_action web-off "$selected" || : ;;
@@ -666,30 +661,10 @@ exists=0
 case "$action" in
     install) [[ $exists == 0 && ! -e $service && -f $config ]] || fail "install NAME VERSION CONFIG.json требует новый экземпляр и конфигурацию" ;;
     remove) remove_instance; exit 0 ;;
-    smtp|backup)
+    backup)
         instance_service "$service" "$folder" "$account" || fail "Проверьте службу"
         cd "$folder"
-        if [[ $action == backup ]]; then
-            runuser -u "$account" -- "./$prefix" --backup-db
-            exit 0
-        fi
-        read -rp 'SMTP-сервер > ' host
-        read -rp 'Порт [465] > ' port
-        port=${port:-465}
-        case $port in
-            465) tls=tls ;;
-            587|25) tls=starttls ;;
-            *) read -rp 'Шифрование TLS или STARTTLS [STARTTLS] > ' tls; tls=${tls:-starttls} ;;
-        esac
-        read -rp 'Email отправителя > ' sender
-        read -rp 'Логин [Enter — тот же email, дефис — без авторизации] > ' username
-        username=${username:-$sender}
-        pass=-
-        if [[ $username != - ]]; then read -rsp 'Пароль приложения > ' pass; printf '\n'; fi
-        printf '%s\n' "$host" "$port" "$tls" "$username" "$pass" "$sender" "WTPN" "-" "15" "30" "3" "" |
-            runuser -u "$account" -- "./$prefix" --smtp || fail "Проверьте SMTP и учётные данные"
-        unset pass
-        printf '✅ SMTP настроен\n'
+        runuser -u "$account" -- "./$prefix" --backup-db
         exit 0 ;;
     start|stop|restart|status|logs)
         [[ -f $service && -d $folder ]] || fail "Не найден каталог экземпляра или файл $service"
