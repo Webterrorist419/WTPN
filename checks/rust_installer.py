@@ -96,12 +96,18 @@ nginx_official
         # Exercise the actual menu without starting a bot or contacting an issuer.
         original = code
         menu_only = code = code[:code.index("run_action() {")] + """
-run_action(){ printf 'ACTION %s\\n' "$*"; }
+run_action(){
+    printf 'ACTION %s\\n' "$*"
+    if [[ $1 == install ]]; then grep -o '"language":"[a-zA-Z-]*"' "$4"; fi
+}
 """ + code[code.index("instance_service() {"):]
         setup = run("1\n1\nnewbot\n\nru\n123\n\n123:test\nen.example.org\n\n192.0.2.1\n2001:db8::1\nadmin@example.org\nДА\n2\n0\n")
         assert "ACTION web wtpn/newbot en.example.org acme admin@example.org --accept-tos 192.0.2.1 2001:db8::1" in setup.stdout, setup
         free = run("1\n2\nqa\n\nru\n123\n\n321:qa\n\n2\n0\n")
         assert "ACTION install free-qa" in free.stdout
+        for edition in ("1", "2"):
+            english = run(f"1\n{edition}\nenglish\n\nen\n123\n\n321:qa\n\n0\n")
+            assert '"language":"en"' in english.stdout
         # Pasted input may include a non-ASCII hyphen, invisible padding or CR.
         def install(edition, typed):
             return run(f"1\n{edition}\n{typed}\n\nru\n123\n\n321:qa\n\n2\n0\n").stdout

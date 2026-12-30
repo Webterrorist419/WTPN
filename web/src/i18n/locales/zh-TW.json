@@ -368,5 +368,8 @@
   "app.saveFile": "下載金鑰",
   "app.openFile": "選擇檔案",
   "app.replaceFile": "產生新金鑰",
-  "app.invalid_key_file": "檔案無效或已使用。請選擇本站的最新金鑰。"
+  "app.invalid_key_file": "檔案無效或已使用。請選擇本站的最新金鑰。",
+  "free.get": "🔑 取得訂閱",
+  "free.mine": "📱 我的訂閱",
+  "free.paused": "已暫停發放新訂閱。"
 }

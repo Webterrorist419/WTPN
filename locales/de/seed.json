@@ -446,5 +446,19 @@
   "client_import.offline": "Keine Verbindung zum Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
   "client_import.copied": "Link kopiert.",
   "client_import.copy_manually": "Kopieren Sie den markierten Link manuell.",
-  "account_link.merge_prompt": "🔗 <b>Konten zusammenführen</b> · <code>%target_account_id%</code>\n\nDie Website überträgt Ihr Guthaben, Ihre Abonnements und Ihre Zugangsdaten auf das mit Telegram verknüpfte Konto.\n\nBestätigen Sie den Vorgang hier und schließen Sie ihn im ursprünglichen Browser-Tab ab."
+  "account_link.merge_prompt": "🔗 <b>Konten zusammenführen</b> · <code>%target_account_id%</code>\n\nDie Website überträgt Ihr Guthaben, Ihre Abonnements und Ihre Zugangsdaten auf das mit Telegram verknüpfte Konto.\n\nBestätigen Sie den Vorgang hier und schließen Sie ihn im ursprünglichen Browser-Tab ab.",
+  "free.get": "🔑 Abonnement erhalten",
+  "free.mine": "📱 Mein Abonnement",
+  "free.paused": "Neue Abonnements sind vorübergehend pausiert.",
+  "free.donate": "❤️ Projekt unterstützen",
+  "free.help": "Hol dir dein kostenloses Abonnement im Hauptmenü. Öffne dein Abonnement, lass dir den Link anzeigen und importiere ihn in deine VPN-App.",
+  "free.maintenance": "🛠 Wartungsarbeiten",
+  "free.owned": "Dieses Abonnement gehört bereits zu einem anderen Konto.",
+  "access.unavailable": "Der Zugangsserver ist vorübergehend nicht verfügbar. Versuchen Sie, den Status später zu überprüfen.",
+  "access.pending": "Der Zugang wird vorbereitet",
+  "access.blocked": "Die Aktion steht derzeit nicht zur Verfügung.",
+  "free.active": "Subscription aktiv",
+  "free.expired": "Läuft ab",
+  "free.exhausted": "Verkehrszulage aufgebraucht",
+  "free.disabled": "Zugang behindert"
 }

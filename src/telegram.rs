@@ -358,7 +358,13 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         if !app.admins().contains(&chat)
             && db::run(&app.db, |c| Ok(setting(c, "maintenance")? == "1")).await?
         {
-            return deliver(app, chat, mid, page("🛠 Технические работы", vec![])).await;
+            return deliver(
+                app,
+                chat,
+                mid,
+                page(s(&app.seed["free.maintenance"]), vec![]),
+            )
+            .await;
         }
     }
     let referral = if app.cfg.free() { "" } else { args }
@@ -476,13 +482,11 @@ async fn user_action(
             Ok(_) => render(app, uid, "main", json!({})).await,
             Err(e) => Ok(page(
                 match e.downcast_ref::<Fault>().map(|x| x.0) {
-                    Some("issue_disabled") => "Выдача приостановлена.",
-                    Some("subscription_owned") => {
-                        "Подписка уже выдана. Войдите в исходный аккаунт."
-                    }
-                    _ => "Сервер временно недоступен. Повторите попытку позже.",
+                    Some("issue_disabled") => s(&app.seed["free.paused"]),
+                    Some("subscription_owned") => s(&app.seed["free.owned"]),
+                    _ => s(&app.seed["access.unavailable"]),
                 },
-                vec![vec![btn("🔑 Получить подписку", "free")], vec![home(app)]],
+                vec![vec![btn(s(&app.seed["free.get"]), "free")], vec![home(app)]],
             )),
         };
     }
@@ -644,7 +648,13 @@ async fn user_action(
             let info = |text: &str| {
                 page(
                     text,
-                    vec![vec![btn("🔑 Подписка", &format!("key:{key}")), home(app)]],
+                    vec![vec![
+                        btn(
+                            s(&app.seed["page.main.button.btn_my_keys"]),
+                            &format!("key:{key}"),
+                        ),
+                        home(app),
+                    ]],
                 )
             };
             if let Err(error) = result {
@@ -653,28 +663,24 @@ async fn user_action(
                     .as_array()
                     .is_some_and(|ops| !ops.is_empty())
                 {
-                    return Ok(info(
-                        "Изменение подключения ещё не завершено. Бот повторит попытку автоматически. Проверьте подписку позже.",
-                    ));
+                    return Ok(info(s(&app.seed["access.pending"])));
                 }
                 return match error.downcast_ref::<Fault>() {
                     Some(Fault("server_full" | "server_unavailable")) if replaced => {
                         render(app, uid, "key_replace_server_unavailable", ctx).await
                     }
-                    Some(Fault("panel_unavailable" | "panel_identity_changed")) => Ok(info(
-                        "Не удалось проверить подключение на сервере. Повторите попытку позже или обратитесь в поддержку.",
-                    )),
-                    Some(Fault("action_unavailable")) if replaced => Ok(info(
-                        "Сейчас ключ нельзя заменить. Проверьте срок действия и остаток трафика в карточке подписки.",
-                    )),
+                    Some(Fault("panel_unavailable" | "panel_identity_changed")) => {
+                        Ok(info(s(&app.seed["access.unavailable"])))
+                    }
+                    Some(Fault("action_unavailable")) if replaced => {
+                        Ok(info(s(&app.seed["access.blocked"])))
+                    }
                     _ => Err(error),
                 };
             }
             return match delivery(app, uid, key).await {
                 Ok(view) => Ok(view),
-                Err(_) => Ok(info(
-                    "Сервер выбран. Ссылку пока не удалось получить. Откройте подписку через несколько минут.",
-                )),
+                Err(_) => Ok(info(s(&app.seed["access.pending"]))),
             };
         }
         ["renew", _] => "payment_tariff_select",

@@ -35,7 +35,6 @@ pub fn init(c: &mut Connection, cfg: &config::Config) -> Result<String> {
                 ("free_auto", "0"),
                 ("free_reset", "0"),
                 ("free_interval", "0"),
-                ("donate_title", "❤️ Поддержать проект"),
                 ("referral_enabled", "0"),
                 ("key_name_prefix", "FREE WTPN"),
             ] {
@@ -47,6 +46,20 @@ pub fn init(c: &mut Connection, cfg: &config::Config) -> Result<String> {
             )?;
         }
         set(&tx, "wtpn_edition", mode)?;
+    }
+    if cfg.free() {
+        let lang = setting(&tx, "installation_language")?;
+        let seed = db::seed(&lang, false)?;
+        // Leave the administrator's custom text and button titles intact.
+        tx.execute(
+            "UPDATE pages SET text_default=? WHERE page_key='help' AND text_default<>?1",
+            [s(&seed["free.help"])],
+        )?;
+        let title = setting(&tx, "donate_title")?;
+        if title.is_empty() || (lang != "ru" && title == "❤️ Поддержать проект")
+        {
+            set(&tx, "donate_title", s(&seed["free.donate"]))?;
+        }
     }
     let mut ns = setting(&tx, "client_namespace")?;
     if ns.is_empty() {
@@ -372,12 +385,12 @@ pub fn main_menu(app: &App, c: &Connection, uid: i64) -> Result<Vec<Vec<Value>>>
     let mut kb = vec![];
     let owned = !one(c, "SELECT id FROM vpn_keys WHERE user_id=?", [uid])?.is_null();
     if !owned {
-        kb.push(vec![btn("🔑 Получить подписку", "free")]);
+        kb.push(vec![btn(s(&app.seed["free.get"]), "free")]);
         kb.last_mut().unwrap()[0]["style"] = json!("success");
     }
     kb.push(vec![
-        btn("📱 Моя подписка", "cmd_my_keys"),
-        btn("❓ Справка", "cmd_help"),
+        btn(s(&app.seed["free.mine"]), "cmd_my_keys"),
+        btn(s(&app.seed["page.main.button.btn_help"]), "cmd_help"),
     ]);
     kb.last_mut().unwrap()[0]["style"] = json!("primary");
     let d = donation(c)?;
@@ -385,7 +398,9 @@ pub fn main_menu(app: &App, c: &Connection, uid: i64) -> Result<Vec<Vec<Value>>>
         kb.push(vec![json!({"text":d["title"],"url":d["url"]})]);
     }
     if app.ui.is_some() {
-        kb.push(vec![json!({"text":"🌐 Личный кабинет","url":app.origin})]);
+        kb.push(vec![
+            json!({"text":app.seed["page.main.button.open_web_cabinet"],"url":app.origin}),
+        ]);
     }
     Ok(kb)
 }
@@ -539,38 +554,6 @@ impl Runtime {
         ids
     }
 }
-pub fn card(key: &Value) -> String {
-    let traffic = &key["traffic"];
-    let limit = n(&traffic["limit_bytes"]);
-    let devices = n(&key["device_limit"]);
-    let expiry = key["expires_at"].as_str().unwrap_or("Бессрочно");
-    let status = match s(&key["state"]) {
-        "active" => "🟢 Активна",
-        "exhausted" => "🔴 Трафик исчерпан",
-        "expired" => "🔴 Истекла",
-        "disabled" => "🔴 Отключена",
-        _ => "🟠 Настройка",
-    };
-    format!(
-        "🔑 <b>{}</b>\n\nСтатус — {status}\nСервер — {}\nТариф — {}\nУстройств — {}\nТрафик — {:.2} ГБ из {}\nДействует до — {}",
-        html(s(&key["name"])),
-        html(s(&key["server_name"])),
-        html(s(&key["tariff_name"])),
-        if devices > 0 {
-            devices.to_string()
-        } else {
-            "∞".into()
-        },
-        n(&traffic["used_bytes"]) as f64 / 1073741824.,
-        if limit > 0 {
-            format!("{:.2} ГБ", limit as f64 / 1073741824.)
-        } else {
-            "∞".into()
-        },
-        html(expiry)
-    )
-}
-
 #[test]
 fn free_timer_respects_separate_quotas_and_instance_boundary() -> Result<()> {
     let mut c = db::open(Path::new(":memory:"), "ru")?;

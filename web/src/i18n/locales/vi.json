@@ -368,5 +368,8 @@
   "app.saveFile": "Tải khóa",
   "app.openFile": "Chọn tệp",
   "app.replaceFile": "Tạo khóa mới",
-  "app.invalid_key_file": "Tệp không hợp lệ hoặc đã sử dụng. Chọn khóa mới nhất của trang này."
+  "app.invalid_key_file": "Tệp không hợp lệ hoặc đã sử dụng. Chọn khóa mới nhất của trang này.",
+  "free.get": "🔑 Nhận gói đăng ký",
+  "free.mine": "📱 Gói đăng ký của tôi",
+  "free.paused": "Đã tạm dừng cấp gói đăng ký mới."
 }

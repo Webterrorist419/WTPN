@@ -446,5 +446,19 @@
   "client_import.offline": "Tidak ada koneksi ke server. Periksa koneksi Anda dan coba lagi.",
   "client_import.copied": "Tautan disalin.",
   "client_import.copy_manually": "Salin tautan yang disorot secara manual.",
-  "account_link.merge_prompt": "🔗 <b>Gabungkan akun</b> · <code>%target_account_id%</code>\n\nSitus akan memindahkan saldo, langganan, dan kredensial masuk Anda ke akun yang terhubung ke Telegram.\n\nKonfirmasikan di sini, lalu selesaikan di tab tempat Anda memulai."
+  "account_link.merge_prompt": "🔗 <b>Gabungkan akun</b> · <code>%target_account_id%</code>\n\nSitus akan memindahkan saldo, langganan, dan kredensial masuk Anda ke akun yang terhubung ke Telegram.\n\nKonfirmasikan di sini, lalu selesaikan di tab tempat Anda memulai.",
+  "free.get": "🔑 Dapatkan langganan",
+  "free.mine": "📱 Langganan saya",
+  "free.paused": "Langganan baru dijeda sementara.",
+  "free.donate": "❤️ Dukung proyek",
+  "free.help": "Dapatkan langganan gratis dari menu utama. Buka langganan Anda, tampilkan tautan dan impor ke aplikasi VPN.",
+  "free.maintenance": "🛠 Dalam pemeliharaan",
+  "free.owned": "Langganan ini sudah menjadi milik akun lain.",
+  "access.unavailable": "Server akses untuk sementara tidak tersedia. Coba periksa statusnya nanti.",
+  "access.pending": "Akses sedang dipersiapkan",
+  "access.blocked": "Tindakan tersebut saat ini tidak tersedia.",
+  "free.active": "Langganan aktif",
+  "free.expired": "Masa berlaku habis",
+  "free.exhausted": "Kuota trafik habis",
+  "free.disabled": "Akses dinonaktifkan"
 }

@@ -60,12 +60,12 @@ def process(root,live=False):
         proc.terminate()
         proc.wait(timeout=10)
 
-def make(root,edition):
+def make(root,edition,language="ru"):
     root.mkdir()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
-    cfg={"bot_token":bot if edition=="commercial" else "543210:test","admin_ids":[1],"language":"ru","database":"data/vpn_bot.db",
+    cfg={"bot_token":bot if edition=="commercial" else "543210:test","admin_ids":[1],"language":language,"database":"data/vpn_bot.db",
          "telegram_api":["https://api.telegram.org"],"telegram_oauth":["https://oauth.telegram.org"],"web_origin":origin,"web_port":port}
     if edition=="free": cfg["edition"]=edition
     (root/"rust-config.json").write_text(json.dumps(cfg))
@@ -211,9 +211,49 @@ def telegram(root,authenticated):
         fixture.shutdown()
 
 
+def english_bot(root,edition):
+    database=make(root,edition,"en")
+    with ThreadingHTTPServer(("127.0.0.1",0),Telegram) as fixture:
+        threading.Thread(target=fixture.serve_forever,daemon=True).start()
+        path=root/"rust-config.json"
+        cfg=json.loads(path.read_text())
+        cfg.update(bot_token="123456:test",telegram_api=["http://127.0.0.1:"+str(fixture.server_port)])
+        path.write_text(json.dumps(cfg))
+        if edition=="free":
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE settings SET value='❤️ Поддержать проект' WHERE key='donate_title'")
+                db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('donate_on','1'),('donate_url','https://donate.test/')")
+        with process(root,True) as browser:
+            assert browser.call("ui/settings")["language"]=="en"
+            welcome,home=screen(101,27,"/start")
+            assert "Help" in home["cmd_help"]["text"]
+            empty,buttons=screen(102,27,"cmd_my_keys")
+            assert "subscription" in empty.lower()
+            if edition=="commercial":
+                assert "Welcome" in welcome and "Buy subscription" in home["cmd_buy"]["text"]
+            else:
+                assert home["free"]["text"]==buttons["free"]["text"]=="🔑 Get subscription"
+                assert home["cmd_my_keys"]["text"]=="📱 My subscription"
+                assert "🌐 Personal account" in home and "❤️ Support the project" in home
+                assert "free subscription" in screen(103,27,"cmd_help")[0]
+                with sqlite3.connect(database) as db:
+                    db.execute("UPDATE settings SET value='0' WHERE key='free_enabled'")
+                assert "paused" in screen(104,27,"free")[0]
+                with sqlite3.connect(database) as db:
+                    db.execute("UPDATE settings SET value='1' WHERE key='free_enabled'")
+                screen(105,27,"free")
+                card,actions=screen(106,27,"cmd_my_keys")
+                assert "Status" in card and "Traffic" in card and "history" not in card and "Devices" in card, card
+                assert not any("а"<=ch.lower()<="я" for ch in card+str(actions)), (card,actions)
+        fixture.shutdown()
+    print(edition,"English user menus, settings and subscription checks passed")
+
+
 if __name__=="__main__":
     binary=str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),Panel) as panel:
         threading.Thread(target=panel.serve_forever,daemon=True).start()
         authenticated=exercise(Path(work))
         telegram(Path(work)/"free",authenticated)
+        for edition in ("commercial","free"):
+            english_bot(Path(work)/("english_"+edition),edition)

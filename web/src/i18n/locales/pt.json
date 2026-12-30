@@ -369,5 +369,8 @@
   "app.saveFile": "Baixar chave",
   "app.openFile": "Selecionar arquivo",
   "app.replaceFile": "Gerar nova chave",
-  "app.invalid_key_file": "Arquivo inválido ou já usado. Selecione a última chave deste site."
+  "app.invalid_key_file": "Arquivo inválido ou já usado. Selecione a última chave deste site.",
+  "free.get": "🔑 Obter assinatura",
+  "free.mine": "📱 Minha assinatura",
+  "free.paused": "Novas assinaturas estão suspensas."
 }

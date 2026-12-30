@@ -446,5 +446,19 @@
   "client_import.offline": "No connection to the server. Check your connection and try again.",
   "client_import.copied": "Link copied.",
   "client_import.copy_manually": "Copy the highlighted link manually.",
-  "account_link.merge_prompt": "🔗 <b>Merge accounts</b> · <code>%target_account_id%</code>\n\nThe website will transfer your balance, subscriptions and sign-in credentials to the account linked to Telegram.\n\nConfirm here, then finish in the browser tab where you started."
+  "account_link.merge_prompt": "🔗 <b>Merge accounts</b> · <code>%target_account_id%</code>\n\nThe website will transfer your balance, subscriptions and sign-in credentials to the account linked to Telegram.\n\nConfirm here, then finish in the browser tab where you started.",
+  "free.get": "🔑 Get subscription",
+  "free.mine": "📱 My subscription",
+  "free.paused": "New subscriptions are paused.",
+  "free.donate": "❤️ Support the project",
+  "free.help": "Get your free subscription from the main menu. Open My subscription, select Show subscription and import the link into your VPN app.",
+  "free.maintenance": "🛠 Maintenance in progress",
+  "free.owned": "This subscription was already issued. Sign in to the original account.",
+  "access.unavailable": "The server is temporarily unavailable. Try again later.",
+  "access.pending": "Your connection is being prepared. Check your subscription again in a few minutes.",
+  "access.blocked": "You cannot replace the subscription right now. Check its expiration date and remaining data.",
+  "free.active": "Subscription active",
+  "free.expired": "Expired",
+  "free.exhausted": "Traffic allowance used up",
+  "free.disabled": "Access disabled"
 }

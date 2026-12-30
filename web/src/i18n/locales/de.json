@@ -369,5 +369,8 @@
   "app.saveFile": "Schlüssel herunterladen",
   "app.openFile": "Datei auswählen",
   "app.replaceFile": "Neuen Schlüssel erstellen",
-  "app.invalid_key_file": "Datei ungültig oder bereits verwendet. Wähle den neuesten Schlüssel dieser Website."
+  "app.invalid_key_file": "Datei ungültig oder bereits verwendet. Wähle den neuesten Schlüssel dieser Website.",
+  "free.get": "🔑 Abonnement erhalten",
+  "free.mine": "📱 Mein Abonnement",
+  "free.paused": "Neue Abonnements sind vorübergehend pausiert."
 }

@@ -369,5 +369,8 @@
   "app.saveFile": "Descargar clave",
   "app.openFile": "Elegir archivo",
   "app.replaceFile": "Generar otra clave",
-  "app.invalid_key_file": "Archivo no válido o ya utilizado. Elige la última clave de este sitio."
+  "app.invalid_key_file": "Archivo no válido o ya utilizado. Elige la última clave de este sitio.",
+  "free.get": "🔑 Obtener suscripción",
+  "free.mine": "📱 Mi suscripción",
+  "free.paused": "La entrega de suscripciones está en pausa."
 }

@@ -368,5 +368,8 @@
   "app.saveFile": "Unduh kunci",
   "app.openFile": "Pilih berkas",
   "app.replaceFile": "Buat kunci baru",
-  "app.invalid_key_file": "Berkas tidak valid atau sudah digunakan. Pilih kunci terakhir dari situs ini."
+  "app.invalid_key_file": "Berkas tidak valid atau sudah digunakan. Pilih kunci terakhir dari situs ini.",
+  "free.get": "🔑 Dapatkan langganan",
+  "free.mine": "📱 Langganan saya",
+  "free.paused": "Langganan baru dijeda sementara."
 }

@@ -371,5 +371,8 @@
   "app.saveFile": "Stiahnuť kľúč",
   "app.openFile": "Vybrať súbor",
   "app.replaceFile": "Vytvoriť nový kľúč",
-  "app.invalid_key_file": "Súbor je neplatný alebo použitý. Vyberte najnovší kľúč z tejto stránky."
+  "app.invalid_key_file": "Súbor je neplatný alebo použitý. Vyberte najnovší kľúč z tejto stránky.",
+  "free.get": "🔑 Získať predplatné",
+  "free.mine": "📱 Moje predplatné",
+  "free.paused": "Vydávanie predplatného je pozastavené."
 }

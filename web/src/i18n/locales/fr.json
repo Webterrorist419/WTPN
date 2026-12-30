@@ -369,5 +369,8 @@
   "app.saveFile": "Télécharger la clé",
   "app.openFile": "Choisir le fichier",
   "app.replaceFile": "Créer une nouvelle clé",
-  "app.invalid_key_file": "Fichier incorrect ou déjà utilisé. Choisissez la dernière clé de ce site."
+  "app.invalid_key_file": "Fichier incorrect ou déjà utilisé. Choisissez la dernière clé de ce site.",
+  "free.get": "🔑 Obtenir un abonnement",
+  "free.mine": "📱 Mon abonnement",
+  "free.paused": "Les nouveaux abonnements sont suspendus."
 }

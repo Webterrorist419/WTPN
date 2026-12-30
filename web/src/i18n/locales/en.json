@@ -369,5 +369,8 @@
   "app.saveFile": "Download key",
   "app.openFile": "Select file",
   "app.replaceFile": "Issue new key",
-  "app.invalid_key_file": "Invalid or used file. Select the latest key from this site."
+  "app.invalid_key_file": "Invalid or used file. Select the latest key from this site.",
+  "free.get": "🔑 Get subscription",
+  "free.mine": "📱 My subscription",
+  "free.paused": "New subscriptions are paused."
 }

@@ -368,5 +368,8 @@
   "app.saveFile": "キーをダウンロード",
   "app.openFile": "ファイルを選択",
   "app.replaceFile": "キーを再発行",
-  "app.invalid_key_file": "無効または使用済みです。このサイトの最新のキーを選んでください。"
+  "app.invalid_key_file": "無効または使用済みです。このサイトの最新のキーを選んでください。",
+  "free.get": "🔑 サブスクリプションを取得",
+  "free.mine": "📱 マイサブスクリプション",
+  "free.paused": "新規発行は一時停止中です。"
 }

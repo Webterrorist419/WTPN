@@ -512,7 +512,29 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         vars.insert("user_balance".into(), String::new());
     }
     let text = match view {
-        "key_details" if app.cfg.free() => edition::card(&key),
+        "key_details" if app.cfg.free() => {
+            let (icon, label) = match s(&key["state"]) {
+                "active" => ("🟢", "free.active"),
+                "expired" => ("🔴", "free.expired"),
+                "exhausted" => ("🔴", "free.exhausted"),
+                "disabled" => ("🔴", "free.disabled"),
+                _ => ("🟠", "access.pending"),
+            };
+            vars.insert(
+                "key(field=status)".into(),
+                format!("{icon} {}", s(&app.seed[label])),
+            );
+            if n(&key["device_limit"]) <= 0 {
+                vars.insert("key(field=device_limit)".into(), "∞".into());
+            }
+            // FREE uses the translated subscription fields without the payment history section.
+            let template = s(&app.seed["page.key_details.text"]);
+            let end = "%key(field=expires_at)%";
+            let fields = template
+                .find(end)
+                .map_or(template, |pos| &template[..pos + end.len()]);
+            expand(fields, &vars)
+        }
         "key_delivery" => expand(&delivery_title(c, &app.seed)?, &vars),
         "key_delivery_partial" => s(&app.seed["page.key_delivery_partial.text"]).to_owned(),
         _ => expand(s(&raw["text"]), &vars),
@@ -656,9 +678,9 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     if app.cfg.free() && view == "my_keys_empty" {
         return Ok(page(
-            "У вас пока нет подписки",
+            &text,
             vec![
-                vec![btn("🔑 Получить подписку", "free")],
+                vec![btn(s(&app.seed["free.get"]), "free")],
                 vec![telegram::home(app)],
             ],
         ));

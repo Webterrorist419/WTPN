@@ -371,6 +371,27 @@ mod tests {
             );
             assert!(seed(l, true)?.is_object());
             let labels = seed(l, false)?;
+            for key in [
+                "free.get",
+                "free.mine",
+                "free.donate",
+                "free.paused",
+                "free.owned",
+                "free.help",
+                "free.maintenance",
+                "access.pending",
+                "access.blocked",
+                "access.unavailable",
+                "free.active",
+                "free.expired",
+                "free.disabled",
+                "free.exhausted",
+                "page.main.button.btn_help",
+                "page.main.button.open_web_cabinet",
+            ] {
+                assert!(!s(&labels[key]).is_empty(), "{l}: {key}");
+            }
+            assert!(s(&labels["page.key_details.text"]).contains("%key(field=expires_at)%"));
             let title = s(&labels["page.main.button.btn_my_keys"]);
             assert!(!title.is_empty() && title.contains(s(&labels["ui.command.mykeys"])));
             let mut old = json!({"id":"btn_my_keys","label":labels["legacy.subscription_label"],"color":"danger"});

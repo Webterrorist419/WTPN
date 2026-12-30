@@ -446,5 +446,19 @@
   "client_import.offline": "Žiadne pripojenie k serveru. Skontrolujte pripojenie a skúste to znova.",
   "client_import.copied": "Odkaz bol skopírovaný.",
   "client_import.copy_manually": "Ručne skopírujte zvýraznený odkaz.",
-  "account_link.merge_prompt": "🔗 <b>Zlúčenie účtov</b> · <code>%target_account_id%</code>\n\nWeb prenesie zostatok, predplatné a prihlasovacie údaje na účet prepojený s Telegramom.\n\nPotvrďte tu a dokončite zlúčenie na karte, na ktorej ste začali."
+  "account_link.merge_prompt": "🔗 <b>Zlúčenie účtov</b> · <code>%target_account_id%</code>\n\nWeb prenesie zostatok, predplatné a prihlasovacie údaje na účet prepojený s Telegramom.\n\nPotvrďte tu a dokončite zlúčenie na karte, na ktorej ste začali.",
+  "free.get": "🔑 Získať predplatné",
+  "free.mine": "📱 Moje predplatné",
+  "free.paused": "Vydávanie predplatného je pozastavené.",
+  "free.donate": "❤️ Podporiť projekt",
+  "free.help": "Získajte bezplatné predplatné v hlavnom menu. Otvorte predplatné, zobrazte odkaz a importujte ho do aplikácie VPN.",
+  "free.maintenance": "🛠 Prebieha údržba",
+  "free.owned": "Toto predplatné už patrí inému účtu.",
+  "access.unavailable": "Prístupový server je dočasne nedostupný. Skúste skontrolovať stav neskôr.",
+  "access.pending": "Prístup sa pripravuje",
+  "access.blocked": "Akcia je momentálne nedostupná.",
+  "free.active": "Predplatné je aktívne",
+  "free.expired": "Platnosť vypršala",
+  "free.exhausted": "Dátový limit je vyčerpaný",
+  "free.disabled": "Prístup je vypnutý"
 }

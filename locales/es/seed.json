@@ -446,5 +446,19 @@
   "client_import.offline": "No hay conexión con el servidor. Compruebe la conexión e inténtelo de nuevo.",
   "client_import.copied": "Enlace copiado.",
   "client_import.copy_manually": "Copie el enlace resaltado manualmente.",
-  "account_link.merge_prompt": "🔗 <b>Fusionar cuentas</b> · <code>%target_account_id%</code>\n\nEl sitio trasladará tu saldo, tus suscripciones y tus credenciales a la cuenta vinculada con Telegram.\n\nConfirma aquí y completa el proceso en la pestaña donde lo iniciaste."
+  "account_link.merge_prompt": "🔗 <b>Fusionar cuentas</b> · <code>%target_account_id%</code>\n\nEl sitio trasladará tu saldo, tus suscripciones y tus credenciales a la cuenta vinculada con Telegram.\n\nConfirma aquí y completa el proceso en la pestaña donde lo iniciaste.",
+  "free.get": "🔑 Obtener suscripción",
+  "free.mine": "📱 Mi suscripción",
+  "free.paused": "La entrega de suscripciones está en pausa.",
+  "free.donate": "❤️ Apoyar el proyecto",
+  "free.help": "Obtén tu suscripción gratuita en el menú principal. Abre tu suscripción, muestra el enlace e impórtalo en tu aplicación VPN.",
+  "free.maintenance": "🛠 En mantenimiento",
+  "free.owned": "Esta suscripción ya pertenece a otra cuenta.",
+  "access.unavailable": "El servidor de acceso no está disponible temporalmente. Intente comprobar el estado más tarde.",
+  "access.pending": "Se está preparando el acceso.",
+  "access.blocked": "La acción no está disponible actualmente.",
+  "free.active": "Suscripción activa",
+  "free.expired": "Caducada",
+  "free.exhausted": "Tráfico agotado",
+  "free.disabled": "Acceso deshabilitado"
 }

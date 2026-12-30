@@ -368,5 +368,8 @@
   "app.saveFile": "Anahtarı indir",
   "app.openFile": "Dosya seç",
   "app.replaceFile": "Yeni anahtar oluştur",
-  "app.invalid_key_file": "Dosya geçersiz veya kullanılmış. Bu sitedeki en son anahtarı seçin."
+  "app.invalid_key_file": "Dosya geçersiz veya kullanılmış. Bu sitedeki en son anahtarı seçin.",
+  "free.get": "🔑 Abonelik al",
+  "free.mine": "📱 Aboneliğim",
+  "free.paused": "Yeni abonelikler duraklatıldı."
 }

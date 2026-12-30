@@ -6,6 +6,7 @@ import { Failure, Resource } from '../src/components/Forms';
 import { Help } from '../src/pages/Information';
 import { Account, TelegramLink } from '../src/pages/Account';
 import { SubscriptionDetails, Connection, Devices, KeyOperation } from '../src/pages/SubscriptionAccount';
+import { text } from '../src/i18n/runtime';
 import { appText as t } from '../src/i18n/app';
 
 export function FreeAccount() {
@@ -36,11 +37,11 @@ function FreeHome() {
   return <div className="stack"><PageHeading title="FREE WTPN"/>
     <Resource state={state}>{data => <section className="panel form-panel">
       <h2>{data.items[0]?.name || t.subscription}</h2>
-      {data.items[0] ? <Button onClick={() => navigate('subscription/'+data.items[0].id)}>📱 Моя подписка</Button>
+      {data.items[0] ? <Button onClick={() => navigate('subscription/'+data.items[0].id)}>{text('free.mine')}</Button>
         : <Button disabled={action.busy || !config.data?.features.free_subscription} onClick={() => action.run(async () => {
           const key = await api.request<Subscription>('/subscriptions/free','POST',{});
           refresh(); navigate('subscription/'+key.id);
-        })}>{config.data && !config.data.features.free_subscription ? 'Выдача приостановлена' : '🔑 Получить подписку'}</Button>}
+        })}>{config.data && !config.data.features.free_subscription ? text('free.paused') : text('free.get')}</Button>}
       <Failure error={action.error}/>
     </section>}</Resource>
     {route !== 'subscriptions' && <section className="panel form-panel">

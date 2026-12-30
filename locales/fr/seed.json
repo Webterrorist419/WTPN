@@ -446,5 +446,19 @@
   "client_import.offline": "Connexion au serveur impossible. Vérifiez votre connexion, puis réessayez.",
   "client_import.copied": "Lien copié.",
   "client_import.copy_manually": "Copiez manuellement le lien sélectionné.",
-  "account_link.merge_prompt": "🔗 <b>Fusionner les comptes</b> · <code>%target_account_id%</code>\n\nLe site transférera votre solde, vos abonnements et vos identifiants vers le compte lié à Telegram.\n\nConfirmez ici, puis terminez dans l’onglet où vous avez commencé."
+  "account_link.merge_prompt": "🔗 <b>Fusionner les comptes</b> · <code>%target_account_id%</code>\n\nLe site transférera votre solde, vos abonnements et vos identifiants vers le compte lié à Telegram.\n\nConfirmez ici, puis terminez dans l’onglet où vous avez commencé.",
+  "free.get": "🔑 Obtenir un abonnement",
+  "free.mine": "📱 Mon abonnement",
+  "free.paused": "Les nouveaux abonnements sont suspendus.",
+  "free.donate": "❤️ Soutenir le projet",
+  "free.help": "Obtenez un abonnement gratuit dans le menu principal. Ouvrez votre abonnement, affichez le lien et importez-le dans votre application VPN.",
+  "free.maintenance": "🛠 Maintenance en cours",
+  "free.owned": "Cet abonnement appartient déjà à un autre compte.",
+  "access.unavailable": "Le serveur d'accès est temporairement indisponible. Essayez de vérifier l'état plus tard.",
+  "access.pending": "L'accès est en cours de préparation",
+  "access.blocked": "L'action n'est actuellement pas disponible.",
+  "free.active": "Abonnement actif",
+  "free.expired": "Expiré",
+  "free.exhausted": "L'indemnité de circulation est utilisée",
+  "free.disabled": "Accès handicapés"
 }

@@ -446,5 +446,19 @@
   "client_import.offline": "Không có kết nối với máy chủ. Hãy kiểm tra kết nối của bạn và thử lại.",
   "client_import.copied": "Đã sao chép liên kết.",
   "client_import.copy_manually": "Sao chép liên kết được đánh dấu theo cách thủ công.",
-  "account_link.merge_prompt": "🔗 <b>Hợp nhất tài khoản</b> · <code>%target_account_id%</code>\n\nTrang web sẽ chuyển số dư, gói đăng ký và thông tin đăng nhập sang tài khoản liên kết với Telegram.\n\nXác nhận tại đây rồi hoàn tất trong tab bạn đã mở lúc đầu."
+  "account_link.merge_prompt": "🔗 <b>Hợp nhất tài khoản</b> · <code>%target_account_id%</code>\n\nTrang web sẽ chuyển số dư, gói đăng ký và thông tin đăng nhập sang tài khoản liên kết với Telegram.\n\nXác nhận tại đây rồi hoàn tất trong tab bạn đã mở lúc đầu.",
+  "free.get": "🔑 Nhận gói đăng ký",
+  "free.mine": "📱 Gói đăng ký của tôi",
+  "free.paused": "Đã tạm dừng cấp gói đăng ký mới.",
+  "free.donate": "❤️ Ủng hộ dự án",
+  "free.help": "Nhận gói miễn phí từ menu chính. Mở gói đăng ký, hiển thị liên kết rồi nhập vào ứng dụng VPN.",
+  "free.maintenance": "🛠 Đang bảo trì",
+  "free.owned": "Đăng ký VPN này đã thuộc về tài khoản khác.",
+  "access.unavailable": "Máy chủ truy cập tạm thời không khả dụng. Hãy thử kiểm tra trạng thái sau.",
+  "access.pending": "Quyền truy cập đang được chuẩn bị",
+  "access.blocked": "Hành động này hiện không khả dụng.",
+  "free.active": "Đăng ký VPN đang hoạt động",
+  "free.expired": "Thời hạn đã hết",
+  "free.exhausted": "Đã dùng hết lưu lượng",
+  "free.disabled": "Truy cập bị vô hiệu hóa"
 }

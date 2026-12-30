@@ -446,5 +446,19 @@
   "client_import.offline": "Sunucuya bağlantı yok. Bağlantınızı kontrol edip tekrar deneyin.",
   "client_import.copied": "Bağlantı kopyalandı.",
   "client_import.copy_manually": "Vurgulanan bağlantıyı manuel olarak kopyalayın.",
-  "account_link.merge_prompt": "🔗 <b>Hesapları birleştir</b> · <code>%target_account_id%</code>\n\nSite, bakiyenizi, aboneliklerinizi ve giriş bilgilerinizi Telegram’a bağlı hesaba aktaracaktır.\n\nBurada onaylayın, ardından başladığınız sekmede işlemi tamamlayın."
+  "account_link.merge_prompt": "🔗 <b>Hesapları birleştir</b> · <code>%target_account_id%</code>\n\nSite, bakiyenizi, aboneliklerinizi ve giriş bilgilerinizi Telegram’a bağlı hesaba aktaracaktır.\n\nBurada onaylayın, ardından başladığınız sekmede işlemi tamamlayın.",
+  "free.get": "🔑 Abonelik al",
+  "free.mine": "📱 Aboneliğim",
+  "free.paused": "Yeni abonelikler duraklatıldı.",
+  "free.donate": "❤️ Projeyi destekle",
+  "free.help": "Ana menüden ücretsiz aboneliğinizi alın. Aboneliğinizi açın, bağlantıyı görüntüleyin ve VPN uygulamanıza aktarın.",
+  "free.maintenance": "🛠 Bakım sürüyor",
+  "free.owned": "Bu abonelik zaten başka bir hesaba ait.",
+  "access.unavailable": "Erişim sunucusu geçici olarak kullanılamıyor. Durumu daha sonra kontrol etmeyi deneyin.",
+  "access.pending": "Erişim hazırlanıyor",
+  "access.blocked": "İşlem şu anda kullanılamıyor.",
+  "free.active": "Abonelik aktif",
+  "free.expired": "Süresi doldu",
+  "free.exhausted": "Trafik kotanız tükendi",
+  "free.disabled": "Erişim devre dışı"
 }
