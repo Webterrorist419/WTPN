@@ -148,7 +148,7 @@ export function Connection() {
   }} /></>;
   return <Resource state={subscription}>{item => <><Resource state={clientImport.access}>{value => <Connect subscription={subscriptionView(item)} client={client} accessUrl={value.url}
     onBack={back} canImport={Boolean(client.scheme)} importing={clientImport.busy}
-    onOpen={() => void clientImport.add()} onHapp={() => void clientImport.add('happ')} onInstall={url => environment.openLink(url ?? client.install)} copy={environment.copy} />}</Resource>
+    onOpen={() => void clientImport.add()} onHapp={() => void clientImport.add('happ')} copy={environment.copy} />}</Resource>
     <Failure error={clientImport.error} />
   </>}</Resource>;
 }
