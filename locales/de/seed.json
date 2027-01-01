@@ -454,6 +454,8 @@
   "free.help": "Hol dir dein kostenloses Abonnement im Hauptmenü. Öffne dein Abonnement, lass dir den Link anzeigen und importiere ihn in deine VPN-App.",
   "free.maintenance": "🛠 Wartungsarbeiten",
   "free.owned": "Dieses Abonnement gehört bereits zu einem anderen Konto.",
+  "devices.expired": "⌛ Dein Abonnement ist abgelaufen. Verlängere es, um deine Geräte zu verwalten.",
+  "devices.renew": "📈 Abonnement verlängern",
   "access.unavailable": "Der Zugangsserver ist vorübergehend nicht verfügbar. Versuchen Sie, den Status später zu überprüfen.",
   "access.pending": "Der Zugang wird vorbereitet",
   "access.blocked": "Die Aktion steht derzeit nicht zur Verfügung.",

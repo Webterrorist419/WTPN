@@ -454,6 +454,8 @@
   "free.help": "Nhận gói miễn phí từ menu chính. Mở gói đăng ký, hiển thị liên kết rồi nhập vào ứng dụng VPN.",
   "free.maintenance": "🛠 Đang bảo trì",
   "free.owned": "Đăng ký VPN này đã thuộc về tài khoản khác.",
+  "devices.expired": "⌛ Gói đăng ký đã hết hạn. Hãy gia hạn để quản lý thiết bị.",
+  "devices.renew": "📈 Gia hạn gói",
   "access.unavailable": "Máy chủ truy cập tạm thời không khả dụng. Hãy thử kiểm tra trạng thái sau.",
   "access.pending": "Quyền truy cập đang được chuẩn bị",
   "access.blocked": "Hành động này hiện không khả dụng.",

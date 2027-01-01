@@ -93,6 +93,8 @@ class Telegram(BaseHTTPRequestHandler):
             return self.panel({"subEnable":True,"subURI":"https://vpn.test/plain/",
                                "subJsonEnable":True,"subJsonURI":"https://vpn.test/json/"})
         if self.path.startswith("/qa/"):
+            if self.path.endswith("/hwids/phone"):
+                self.server.device_reads = getattr(self.server, "device_reads", 0) + 1
             self.panel(self.server.devices if self.path.endswith("/hwids/phone") else {})
             return
         method = self.path.rsplit("/", 1)[-1]
@@ -1028,6 +1030,20 @@ def run(executable, fixture):
             assert f"devices:{kid}" in screen(850,87654,"cmd_my_keys")[1]
             action=f"device:{kid}:17"
             assert action in screen(851,87654,f"devices:{kid}")[1]
+            # Expire after the user opened the list and the confirmation dialog.
+            _, old_options = screen(854,87654,action)
+            old_confirm = next(x for x in old_options if x.startswith("unlink:"))
+            reads = fixture.device_reads
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 day') WHERE id=?", (kid,))
+            for i, stale in enumerate([old_confirm, action, f"devices:{kid}"], 855):
+                text, nav = screen(i,87654,stale)
+                assert "Срок действия подписки истёк" in text and f"key:{kid}" in nav
+                assert nav[f"renew:{kid}"]["text"] == "📈 Продлить подписку"
+            assert fixture.devices and fixture.device_reads == reads
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE vpn_keys SET expires_at=NULL WHERE id=?", (kid,))
+            print("Expired device menu and stale unlink blocked before panel requests")
             title,options=screen(852,87654,action)
             assert fixture.devices and "Alpha" in title
             confirm=next(x for x in options if x.startswith("unlink:"))

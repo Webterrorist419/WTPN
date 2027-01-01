@@ -454,6 +454,8 @@
   "free.help": "Získajte bezplatné predplatné v hlavnom menu. Otvorte predplatné, zobrazte odkaz a importujte ho do aplikácie VPN.",
   "free.maintenance": "🛠 Prebieha údržba",
   "free.owned": "Toto predplatné už patrí inému účtu.",
+  "devices.expired": "⌛ Platnosť predplatného vypršala. Ak chcete spravovať zariadenia, obnovte si predplatné.",
+  "devices.renew": "📈 Obnoviť predplatné",
   "access.unavailable": "Prístupový server je dočasne nedostupný. Skúste skontrolovať stav neskôr.",
   "access.pending": "Prístup sa pripravuje",
   "access.blocked": "Akcia je momentálne nedostupná.",

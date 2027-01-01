@@ -454,6 +454,8 @@
   "free.help": "Get your free subscription from the main menu. Open My subscription, select Show subscription and import the link into your VPN app.",
   "free.maintenance": "🛠 Maintenance in progress",
   "free.owned": "This subscription was already issued. Sign in to the original account.",
+  "devices.expired": "⌛ Your subscription has expired. Renew it to manage your devices.",
+  "devices.renew": "📈 Renew subscription",
   "access.unavailable": "The server is temporarily unavailable. Try again later.",
   "access.pending": "Your connection is being prepared. Check your subscription again in a few minutes.",
   "access.blocked": "You cannot replace the subscription right now. Check its expiration date and remaining data.",

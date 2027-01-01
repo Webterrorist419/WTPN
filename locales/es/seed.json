@@ -454,6 +454,8 @@
   "free.help": "Obtén tu suscripción gratuita en el menú principal. Abre tu suscripción, muestra el enlace e impórtalo en tu aplicación VPN.",
   "free.maintenance": "🛠 En mantenimiento",
   "free.owned": "Esta suscripción ya pertenece a otra cuenta.",
+  "devices.expired": "⌛ Tu suscripción ha caducado. Renuévala para gestionar tus dispositivos.",
+  "devices.renew": "📈 Renovar suscripción",
   "access.unavailable": "El servidor de acceso no está disponible temporalmente. Intente comprobar el estado más tarde.",
   "access.pending": "Se está preparando el acceso.",
   "access.blocked": "La acción no está disponible actualmente.",

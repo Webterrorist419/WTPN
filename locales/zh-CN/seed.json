@@ -454,6 +454,8 @@
   "free.help": "从主菜单获取免费订阅。打开“我的订阅”，显示订阅链接，然后将其导入 VPN 应用。",
   "free.maintenance": "🛠 维护中",
   "free.owned": "此订阅已属于另一个帐户。",
+  "devices.expired": "⌛ 订阅已过期。请续订后再管理设备。",
+  "devices.renew": "📈 续订",
   "access.unavailable": "访问服务器暂时不可用。稍后尝试检查状态。",
   "access.pending": "正在准备访问",
   "access.blocked": "该操作当前不可用。",

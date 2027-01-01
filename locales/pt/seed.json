@@ -454,6 +454,8 @@
   "free.help": "Obtenha sua assinatura gratuita no menu principal. Abra a assinatura, exiba o link e importe-o no aplicativo VPN.",
   "free.maintenance": "🛠 Manutenção em andamento",
   "free.owned": "Esta assinatura já pertence a outra conta.",
+  "devices.expired": "⌛ Sua assinatura expirou. Renove-a para gerenciar seus dispositivos.",
+  "devices.renew": "📈 Renovar assinatura",
   "access.unavailable": "O servidor de acesso está temporariamente indisponível. Tente verificar o status mais tarde.",
   "access.pending": "O acesso está sendo preparado",
   "access.blocked": "A ação não está disponível no momento.",

@@ -442,6 +442,12 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     {
         return deliver(app, chat, mid, view).await;
     }
+    if let Some((action, args)) = command.split_once(':')
+        && matches!(action, "devices" | "device" | "unlink")
+        && let Some(view) = expired_devices(app, uid, args).await?
+    {
+        return deliver(app, chat, mid, view).await;
+    }
     let mut view = if command.starts_with("admin_") {
         require(app.admins().contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?
@@ -469,6 +475,44 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     }
     Ok(())
 }
+// Inline keyboards outlive the subscription, including unlink confirmations.
+async fn expired_devices(app: &App, uid: i64, args: &str) -> Result<Option<Value>> {
+    let kid = args.split(':').next().unwrap_or_default().parse::<i64>()?;
+    let renewal = db::run(&app.db, move |c| {
+        let key = api::owned(c, uid, kid)?;
+        let expired = if n(&key["first_use_duration_ms"]) > 0 {
+            let expiry = n(&key["panel_term_expiry_ms"]);
+            expiry > 0 && expiry <= now() * 1000
+        } else {
+            key["deadline"].as_i64().is_some_and(|end| end <= now())
+        };
+        if !expired {
+            return Ok(None);
+        }
+        let info = api::summary(c, uid, kid)?;
+        Ok(Some(info["actions"]["key.renew.start"]["allowed"] == true))
+    })
+    .await?;
+    let Some(can_renew) = renewal else {
+        return Ok(None);
+    };
+    let mut rows = vec![];
+    let message = if can_renew {
+        rows.push(vec![btn(
+            s(&app.seed["devices.renew"]),
+            &format!("renew:{kid}"),
+        )]);
+        s(&app.seed["devices.expired"])
+    } else {
+        s(&app.seed["free.expired"])
+    };
+    rows.push(vec![btn(
+        s(&app.seed["page.key_devices.button.btn_key_devices_back"]),
+        &format!("key:{kid}"),
+    )]);
+    Ok(Some(page(message, rows)))
+}
+
 async fn user_action(
     app: &App,
     uid: i64,

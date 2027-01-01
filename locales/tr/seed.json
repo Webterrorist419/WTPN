@@ -454,6 +454,8 @@
   "free.help": "Ana menüden ücretsiz aboneliğinizi alın. Aboneliğinizi açın, bağlantıyı görüntüleyin ve VPN uygulamanıza aktarın.",
   "free.maintenance": "🛠 Bakım sürüyor",
   "free.owned": "Bu abonelik zaten başka bir hesaba ait.",
+  "devices.expired": "⌛ Aboneliğiniz sona erdi. Cihazlarınızı yönetmek için aboneliğinizi yenileyin.",
+  "devices.renew": "📈 Aboneliği yenile",
   "access.unavailable": "Erişim sunucusu geçici olarak kullanılamıyor. Durumu daha sonra kontrol etmeyi deneyin.",
   "access.pending": "Erişim hazırlanıyor",
   "access.blocked": "İşlem şu anda kullanılamıyor.",

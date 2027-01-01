@@ -454,6 +454,8 @@
   "free.help": "Dapatkan langganan gratis dari menu utama. Buka langganan Anda, tampilkan tautan dan impor ke aplikasi VPN.",
   "free.maintenance": "🛠 Dalam pemeliharaan",
   "free.owned": "Langganan ini sudah menjadi milik akun lain.",
+  "devices.expired": "⌛ Langganan Anda telah berakhir. Perpanjang untuk mengelola perangkat Anda.",
+  "devices.renew": "📈 Perpanjang langganan",
   "access.unavailable": "Server akses untuk sementara tidak tersedia. Coba periksa statusnya nanti.",
   "access.pending": "Akses sedang dipersiapkan",
   "access.blocked": "Tindakan tersebut saat ini tidak tersedia.",

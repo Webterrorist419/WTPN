@@ -454,6 +454,8 @@
   "free.help": "從主選單取得免費訂閱。開啟「我的訂閱」，顯示訂閱連結，然後匯入 VPN 應用程式。",
   "free.maintenance": "🛠 維護中",
   "free.owned": "此訂閱已屬於另一個帳號。",
+  "devices.expired": "⌛ 訂閱已到期。請續訂後再管理裝置。",
+  "devices.renew": "📈 續訂",
   "access.unavailable": "連線伺服器暫時無法使用，請稍後再檢查狀態。",
   "access.pending": "正在準備連線",
   "access.blocked": "該操作目前不可用。",

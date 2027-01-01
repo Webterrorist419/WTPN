@@ -382,6 +382,8 @@ mod tests {
                 "access.pending",
                 "access.blocked",
                 "access.unavailable",
+                "devices.expired",
+                "devices.renew",
                 "free.active",
                 "free.expired",
                 "free.disabled",
