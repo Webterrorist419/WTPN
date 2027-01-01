@@ -18,7 +18,8 @@ export default function SecuritySurface() {
   return <AppContext.Provider value={{ ...app, route }}>
     <div lang={language} dir={direction(language)}>
       <Shell route={route} activeRoute={app.section} navigate={app.navigate} preset={app.preset} theme={app.theme}
-        title={app.settings.title || 'WTPN'} accountLabel={appText.account} help={() => app.navigate('help')}
+        title={app.settings.title || 'WTPN'} logo={app.settings.logo}
+        accountLabel={appText.account} help={() => app.navigate('help')}
         toggleTheme={() => app.setTheme(app.theme === 'dark' ? 'light' : 'dark')}>
         <Page key={route + '/' + app.param + '/' + (app.session?.account_id ?? 'guest')} />
       </Shell>
