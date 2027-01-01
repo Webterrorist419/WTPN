@@ -10,6 +10,7 @@ export interface SubscriptionView {
   name: string;
   plan: string;
   state: AccessState;
+  expiryLabel?: string;
   expires: string;
   remaining: string;
   traffic: string | null;

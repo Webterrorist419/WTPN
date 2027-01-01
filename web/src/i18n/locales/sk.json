@@ -345,6 +345,7 @@
   "clients.8": "Platený klient pre zariadenia Apple. Nákup a inštalácia - cez App Store.",
   "clients.9": "Klient pre Android. Inštalačný súbor APK je dostupný medzi vydaniami vývojára na GitHube.",
   "clients.10": "Pre zariadenia Android a Apple. Vyberte obchod svojho zariadenia.",
+  "metrics.deviceLimit": "Limit zariadení",
   "format.1": " GB",
   "app.page_home": "Domov",
   "app.page_payment": "Platba",
@@ -372,7 +373,7 @@
   "app.openFile": "Vybrať súbor",
   "app.replaceFile": "Vytvoriť nový kľúč",
   "app.invalid_key_file": "Súbor je neplatný alebo použitý. Vyberte najnovší kľúč z tejto stránky.",
-  "free.get": "🔑 Získať predplatné",
-  "free.mine": "📱 Moje predplatné",
+  "free.get": "Získať predplatné",
+  "free.mine": "Moje predplatné",
   "free.paused": "Vydávanie predplatného je pozastavené."
 }

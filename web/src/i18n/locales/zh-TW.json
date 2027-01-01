@@ -342,6 +342,7 @@
   "clients.8": "Apple 裝置付費用戶端，透過 App Store 購買與安裝。",
   "clients.9": "Android 用戶端。安裝用 APK 可在開發者的 GitHub 發行版本頁面取得。",
   "clients.10": "適用於 Android 和 Apple 裝置。選擇您裝置的商店。",
+  "metrics.deviceLimit": "裝置上限",
   "format.1": " GB",
   "app.page_home": "首頁",
   "app.page_payment": "付款",
@@ -369,7 +370,7 @@
   "app.openFile": "選擇檔案",
   "app.replaceFile": "產生新金鑰",
   "app.invalid_key_file": "檔案無效或已使用。請選擇本站的最新金鑰。",
-  "free.get": "🔑 取得訂閱",
-  "free.mine": "📱 我的訂閱",
+  "free.get": "取得訂閱",
+  "free.mine": "我的訂閱",
   "free.paused": "已暫停發放新訂閱。"
 }

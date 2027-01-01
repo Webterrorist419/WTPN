@@ -342,6 +342,7 @@
   "clients.8": "Ứng dụng khách trả phí cho thiết bị Apple. Mua và cài đặt qua App Store.",
   "clients.9": "Ứng dụng khách cho Android. Tệp APK cài đặt có trong các bản phát hành của nhà phát triển trên GitHub.",
   "clients.10": "Dùng cho Android và thiết bị Apple. Hãy chọn cửa hàng ứng dụng dành cho thiết bị của bạn.",
+  "metrics.deviceLimit": "Giới hạn thiết bị",
   "format.1": " GB",
   "app.page_home": "Trang chủ",
   "app.page_payment": "Thanh toán",
@@ -369,7 +370,7 @@
   "app.openFile": "Chọn tệp",
   "app.replaceFile": "Tạo khóa mới",
   "app.invalid_key_file": "Tệp không hợp lệ hoặc đã sử dụng. Chọn khóa mới nhất của trang này.",
-  "free.get": "🔑 Nhận gói đăng ký",
-  "free.mine": "📱 Gói đăng ký của tôi",
+  "free.get": "Nhận gói đăng ký",
+  "free.mine": "Gói đăng ký của tôi",
   "free.paused": "Đã tạm dừng cấp gói đăng ký mới."
 }

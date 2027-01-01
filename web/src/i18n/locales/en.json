@@ -343,6 +343,7 @@
   "clients.8": "Paid client for Apple devices. Purchase and installation - through the App Store.",
   "clients.9": "Client for Android. The installation APK is available in developer releases on GitHub.",
   "clients.10": "For Android and Apple devices. Select your device's store.",
+  "metrics.deviceLimit": "Device limit",
   "format.1": " GB",
   "app.page_home": "Home",
   "app.page_payment": "Payment",
@@ -370,7 +371,7 @@
   "app.openFile": "Select file",
   "app.replaceFile": "Issue new key",
   "app.invalid_key_file": "Invalid or used file. Select the latest key from this site.",
-  "free.get": "🔑 Get subscription",
-  "free.mine": "📱 My subscription",
+  "free.get": "Get subscription",
+  "free.mine": "My subscription",
   "free.paused": "New subscriptions are paused."
 }

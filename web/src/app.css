@@ -14,7 +14,7 @@
 .check-field { display: flex; gap: 12px; align-items: center; min-height: 48px; }
 .check-field input { width: 24px; height: 24px; }
 .notice { padding: 18px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: var(--surface); color: var(--text); }
-.notice--error { border-color: var(--warning, #a35b00); }
+.notice--error { border-color: var(--warning, #666666); }
 .notice .button { margin-top: 12px; }
 .action-list { display: grid; gap: 12px; }
 .detail-list { display: grid; gap: 14px; }

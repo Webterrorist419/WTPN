@@ -106,14 +106,16 @@ export function SubscriptionDetails() {
       navigate(edit === 'delete' ? 'subscriptions' : 'operation/' + encodeURIComponent(result.operation_id));
     });
   }
-  return <><PageHeading title={state.data?.name || t.subscription} caption={state.data?.tariff_name ?? undefined} back={back} /><Resource state={state}>{item => <div className="detail-layout">
+  return <><PageHeading title={state.data?.name || t.subscription} caption={state.data?.tariff_name ?? undefined} back={back} /><Resource state={state}>{item => {
+    const view = subscriptionView(item);
+    return <div className="detail-layout">
     <div className="stack"><section className="panel detail-hero">
-      <Badge tone={['active', 'trial', 'expiring'].includes(subscriptionView(item).state) ? 'success' : 'warning'}>{ru.status[subscriptionView(item).state]}</Badge>
+      <Badge tone={['active', 'trial', 'expiring'].includes(view.state) ? 'success' : 'warning'}>{ru.status[view.state]}</Badge>
       {item.access_status === 'ready' && <Button className="wide" onClick={() => navigate('connect/' + item.id)}>{t.connect}<ArrowUpRight size={20} aria-hidden="true" /></Button>}
       {item.actions['key.renew.start']?.allowed && <Button className="wide" tone="secondary" onClick={() => navigate('renewal/' + item.id)}>{ru.renew}</Button>}
-    </section><SubscriptionMetrics subscription={subscriptionView(item)} onDevices={item.devices_available ? () => navigate('devices/' + item.id) : undefined} />
+    </section><SubscriptionMetrics subscription={view} onDevices={item.devices_available ? () => navigate('devices/' + item.id) : undefined} />
       <section className="panel padded"><dl className="detail-list"><div><dt>{t.server}</dt><dd>{item.server_name || t.unknown}</dd></div>
-        <div><dt>{ru.tariff}</dt><dd>{item.tariff_name || t.unknown}</dd></div><div><dt>{ru.expires}</dt><dd>{date(item.expires_at)}</dd></div></dl></section>
+        <div><dt>{ru.tariff}</dt><dd>{item.tariff_name || t.unknown}</dd></div><div><dt>{view.expiryLabel}</dt><dd>{view.expires}</dd></div></dl></section>
     </div><div className="stack">
       {(['rename', 'configure', 'replace'] as const).some(verb => item.actions['key.' + verb + '.start']?.allowed) && <section className="panel row-group">
         {(['rename', 'configure', 'replace'] as const).filter(verb => item.actions['key.' + verb + '.start']?.allowed).map(verb => {
@@ -127,7 +129,7 @@ export function SubscriptionDetails() {
       </section>}
       {item.pending_operations.length > 0 && <section className="panel row-group">{item.pending_operations.map(operation => <RowButton icon={<RefreshCw size={21} aria-hidden="true" />} key={operation.id} title={t.checkOperation} onClick={() => navigate('operation/' + encodeURIComponent(operation.id))} />)}</section>}
     </div>
-  </div>}</Resource>
+  </div>}}</Resource>
     {edit && <Dialog title={edit === 'delete' ? t.confirmDelete : edit === 'replace' ? t.confirmReplace : t[edit]} onClose={() => setEdit(null)}>
       <Form onSubmit={mutate} busy={action.busy} submit={t[edit]}>
         {edit === 'rename' && <Field label={t.name}><input required maxLength={30} value={name} onChange={e => setName(e.target.value)} /></Field>}

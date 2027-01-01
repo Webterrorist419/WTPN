@@ -20,5 +20,5 @@ body { margin: 0; }
 .system-ui .rich-content a { color: inherit; text-decoration: underline; }
 .system-application { min-height: 0; position: relative; }
 .system-loading, .system-failure { padding: 24px; }
-.system-failure { background: var(--surface, white); color: var(--text, #162a23); }
+.system-failure { background: var(--surface, white); color: var(--text, #000000); }
 @media (prefers-reduced-motion: reduce) { .system-ui *, .system-ui *::before, .system-ui *::after { animation: none !important; transition: none !important; } }

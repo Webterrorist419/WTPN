@@ -342,6 +342,7 @@
   "clients.8": "Apple 设备的付费客户端。购买和安装 - 通过 App Store。",
   "clients.9": "Android 客户端。安装用的 APK 可在开发者的 GitHub Releases 页面获取。",
   "clients.10": "适用于 Android 和 Apple 设备。选择您设备的商店。",
+  "metrics.deviceLimit": "设备上限",
   "format.1": " GB",
   "app.page_home": "首页",
   "app.page_payment": "付款",
@@ -369,7 +370,7 @@
   "app.openFile": "选择文件",
   "app.replaceFile": "生成新密钥",
   "app.invalid_key_file": "文件无效或已使用。请选择本站的最新密钥。",
-  "free.get": "🔑 获取订阅",
-  "free.mine": "📱 我的订阅",
+  "free.get": "获取订阅",
+  "free.mine": "我的订阅",
   "free.paused": "已暂停发放新订阅。"
 }

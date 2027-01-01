@@ -6,7 +6,7 @@ import { ApiError, mutationKey } from '../api/client';
 import { PageHeading, Button, Dialog } from '../components/Ui';
 import { Field, Failure, Resource } from '../components/Forms';
 import { useApp, useAction, useBack, useResource } from '../runtime/context';
-import { duration, money } from '../runtime/format';
+import { duration, money, deviceLimit, trafficLimit } from '../runtime/format';
 import { appText as t, paymentMethodName } from '../i18n/app';
 import { ru } from '../i18n/ru';
 import { Purchase } from './Purchase';
@@ -125,14 +125,14 @@ export function Checkout() {
       price: money(item.payable_amount_minor, item.base_currency),
       caption: [duration(item.duration_value ?? item.duration_days, item.duration_unit),
         item.activation_mode === 'first_use' ? _tr('app.awaitingFirstUse') : ''].filter(Boolean).join(' · '),
-      details: [item.description || '', item.traffic_limit_gb ? _tr("Checkout.2", {p0: item.traffic_limit_gb}) : `${ru.traffic}: ${t.unlimited}`, item.max_ips ? `${ru.devices}: ${item.max_ips}` : `${ru.devices}: ${t.unlimited}`].filter(Boolean) }));
+      details: [item.description || '', `${ru.traffic}: ${trafficLimit(item.traffic_limit_gb)}`, `${ru.devices}: ${deviceLimit(item.max_ips)}`].filter(Boolean) }));
     const selected = options.find(item => item.id === String(tariff.id))!;
     const balanceOnly = quote && quote.balance_deduct_minor > 0 && (quote.payment_type === 'balance' || quote.charge_minor === 0);
     const free = quote && quote.charge_minor === 0 && quote.balance_deduct_minor === 0;
     const locked = action.busy || Boolean(pending);
     return <Purchase quotes={options} selected={selected} included={[
-      tariff.traffic_limit_gb ? _tr("Checkout.2", {p0: tariff.traffic_limit_gb}) : t.unlimited,
-      tariff.max_ips ? `${t.devices}: ${tariff.max_ips}` : `${t.devices}: ${t.unlimited}`,
+      trafficLimit(tariff.traffic_limit_gb),
+      `${t.devices}: ${deviceLimit(tariff.max_ips)}`,
     ]} method={paymentMethodName(selectedMethod, tariff.payment_methods.find(item => item.id === selectedMethod)?.label)} renewalName={route === 'renewal' ? t.renew : undefined}
       onBack={back} onSelect={item => { setTariff(Number(item.id)); action.clear(); }}
       total={preview ? selected.price : quote ? money(balanceOnly ? quote.balance_deduct_minor : quote.payable_amount_minor, quote.base_currency) : quoteError || pending || !tariff.available || !selectedMethod ? t.unknown : t.calculating}

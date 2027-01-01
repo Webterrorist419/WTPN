@@ -343,6 +343,7 @@
   "clients.8": "Bezahlter Client für Apple-Geräte. Kauf und Installation - über den App Store.",
   "clients.9": "Client für Android. Die Installation APK ist in Entwicklerversionen auf GitHub verfügbar.",
   "clients.10": "Für Android- und Apple-Geräte: Wählen Sie den Speicher Ihres Geräts aus.",
+  "metrics.deviceLimit": "Gerätelimit",
   "format.1": " GB",
   "app.page_home": "Startseite",
   "app.page_payment": "Zahlung",
@@ -370,7 +371,7 @@
   "app.openFile": "Datei auswählen",
   "app.replaceFile": "Neuen Schlüssel erstellen",
   "app.invalid_key_file": "Datei ungültig oder bereits verwendet. Wähle den neuesten Schlüssel dieser Website.",
-  "free.get": "🔑 Abonnement erhalten",
-  "free.mine": "📱 Mein Abonnement",
+  "free.get": "Abonnement erhalten",
+  "free.mine": "Mein Abonnement",
   "free.paused": "Neue Abonnements sind vorübergehend pausiert."
 }

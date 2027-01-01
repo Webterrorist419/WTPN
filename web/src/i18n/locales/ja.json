@@ -342,6 +342,7 @@
   "clients.8": "Apple デバイス用の有料クライアント。購入とインストール - App Store を通じて。",
   "clients.9": "Android 用クライアント。インストール APK は、GitHub の開発者リリースで入手できます。",
   "clients.10": "AndroidとAppleデバイスに対応しています。お使いのデバイスのアプリストアを選択してください。",
+  "metrics.deviceLimit": "デバイス上限",
   "format.1": " GB",
   "app.page_home": "ホーム",
   "app.page_payment": "お支払い",
@@ -369,7 +370,7 @@
   "app.openFile": "ファイルを選択",
   "app.replaceFile": "キーを再発行",
   "app.invalid_key_file": "無効または使用済みです。このサイトの最新のキーを選んでください。",
-  "free.get": "🔑 サブスクリプションを取得",
-  "free.mine": "📱 マイサブスクリプション",
+  "free.get": "サブスクリプションを取得",
+  "free.mine": "マイサブスクリプション",
   "free.paused": "新規発行は一時停止中です。"
 }

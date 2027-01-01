@@ -343,6 +343,7 @@
   "clients.8": "Cliente de pago para dispositivos Apple. Compra e instalación a través de la App Store.",
   "clients.9": "Cliente para Android. El APK de instalación está disponible en las versiones publicadas por el desarrollador en GitHub.",
   "clients.10": "Para Android y dispositivos Apple. Seleccione la tienda correspondiente a su dispositivo.",
+  "metrics.deviceLimit": "Límite de dispositivos",
   "format.1": " GB",
   "app.page_home": "Inicio",
   "app.page_payment": "Pago",
@@ -370,7 +371,7 @@
   "app.openFile": "Elegir archivo",
   "app.replaceFile": "Generar otra clave",
   "app.invalid_key_file": "Archivo no válido o ya utilizado. Elige la última clave de este sitio.",
-  "free.get": "🔑 Obtener suscripción",
-  "free.mine": "📱 Mi suscripción",
+  "free.get": "Obtener suscripción",
+  "free.mine": "Mi suscripción",
   "free.paused": "La entrega de suscripciones está en pausa."
 }

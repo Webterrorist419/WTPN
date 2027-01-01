@@ -347,6 +347,7 @@
   "clients.8": "تطبيق عميل مدفوع لأجهزة Apple. الشراء والتثبيت عبر App Store.",
   "clients.9": "تطبيق عميل لنظام Android. يتوفر ملف APK للتثبيت ضمن إصدارات المطوّر على GitHub.",
   "clients.10": "لنظام Android وأجهزة Apple. اختر متجر جهازك.",
+  "metrics.deviceLimit": "حد الأجهزة",
   "format.1": " غيغابايت",
   "app.page_home": "الصفحة الرئيسية",
   "app.page_payment": "الدفع",
@@ -374,7 +375,7 @@
   "app.openFile": "اختيار ملف",
   "app.replaceFile": "إنشاء مفتاح جديد",
   "app.invalid_key_file": "ملف غير صالح أو مستخدم. اختر أحدث مفتاح من هذا الموقع.",
-  "free.get": "🔑 الحصول على اشتراك",
-  "free.mine": "📱 اشتراكي",
+  "free.get": "الحصول على اشتراك",
+  "free.mine": "اشتراكي",
   "free.paused": "تم إيقاف الاشتراكات الجديدة مؤقتًا."
 }

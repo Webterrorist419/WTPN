@@ -33,7 +33,7 @@ export function Home({ state, subscription, hasMultiple, client, onSubscriptions
       {hasMultiple && <Button tone="secondary" className="icon-button subscription-switch" aria-label={ru.changeSubscription} aria-haspopup={onSelectSubscription ? 'dialog' : undefined}
         onClick={onSelectSubscription ?? onSubscriptions}><ChevronDown size={22} aria-hidden="true" /></Button>}</div>
     <div className="status-line"><Badge tone={healthy ? 'success' : 'warning'}>{ru.status[subscription.state]}</Badge></div>
-    <p className="expiry">{ru.expires}: {subscription.expires}</p>
+    <p className="expiry">{subscription.expiryLabel ?? ru.expires}: {subscription.expires}</p>
     {state === 'unknown' && <p className="state-hint">{ru.unknownCaption}</p>}
     {state === 'expired' && <p className="state-hint">{ru.expiredCaption}</p>}
     {state === 'traffic' && <p className="state-hint">{ru.trafficCaption}</p>}

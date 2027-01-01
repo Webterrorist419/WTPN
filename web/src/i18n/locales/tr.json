@@ -342,6 +342,7 @@
   "clients.8": "Apple cihazları için ücretli istemci. Satın alma ve kurulum - App Store aracılığıyla.",
   "clients.9": "Android için istemci. Kurulum APK'sı GitHub'daki geliştirici sürümlerinde mevcuttur.",
   "clients.10": "Android ve Apple cihazları için. Cihazınızın mağazasını seçin.",
+  "metrics.deviceLimit": "Cihaz sınırı",
   "format.1": " GB",
   "app.page_home": "Ana sayfa",
   "app.page_payment": "Ödeme",
@@ -369,7 +370,7 @@
   "app.openFile": "Dosya seç",
   "app.replaceFile": "Yeni anahtar oluştur",
   "app.invalid_key_file": "Dosya geçersiz veya kullanılmış. Bu sitedeki en son anahtarı seçin.",
-  "free.get": "🔑 Abonelik al",
-  "free.mine": "📱 Aboneliğim",
+  "free.get": "Abonelik al",
+  "free.mine": "Aboneliğim",
   "free.paused": "Yeni abonelikler duraklatıldı."
 }

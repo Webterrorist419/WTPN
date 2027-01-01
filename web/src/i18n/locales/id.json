@@ -342,6 +342,7 @@
   "clients.8": "Klien berbayar untuk perangkat Apple. Pembelian dan pemasangan - melalui App Store.",
   "clients.9": "Klien untuk Android. APK instalasi tersedia dalam rilis pengembang di GitHub.",
   "clients.10": "Untuk perangkat Android dan Apple. Pilih toko perangkat Anda.",
+  "metrics.deviceLimit": "Batas perangkat",
   "format.1": " GB",
   "app.page_home": "Beranda",
   "app.page_payment": "Pembayaran",
@@ -369,7 +370,7 @@
   "app.openFile": "Pilih berkas",
   "app.replaceFile": "Buat kunci baru",
   "app.invalid_key_file": "Berkas tidak valid atau sudah digunakan. Pilih kunci terakhir dari situs ini.",
-  "free.get": "🔑 Dapatkan langganan",
-  "free.mine": "📱 Langganan saya",
+  "free.get": "Dapatkan langganan",
+  "free.mine": "Langganan saya",
   "free.paused": "Langganan baru dijeda sementara."
 }
