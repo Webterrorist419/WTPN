@@ -5,7 +5,6 @@ use rust_decimal::Decimal;
 use std::str::FromStr;
 const ERR: &str = "payment_method_unavailable";
 const CRYPTO: &str = "https://pay.crypt.bot/api";
-const YOO: &str = "https://api.yookassa.ru/v3/payments";
 const STRIPE: &str = "https://api.stripe.com/v1/checkout/sessions";
 const WATA: &str = "https://api.wata.pro/api/h2h";
 const CARD: &str = "https://cardlink.link/api/v1/bill";
@@ -148,24 +147,6 @@ async fn create(app: &App, v: &Value, k: &Value) -> Result<(String, String)> {
                 format!("https://t.me/Ya_SellerBot?start=item-{item}---{order}-{cents}"),
             )
         }
-        "yookassa_qr" => {
-            let money = json!({"value":raw,"currency":cur});
-            let body = json!({"amount":money,"capture":true,"description":desc,"confirmation":{"type":"redirect","return_url":back},"metadata":{"order_id":order},"receipt":{"customer":{"email":format!("user_{order}@t.me")},"items":[{"description":desc,"quantity":"1.00","amount":money,"vat_code":1,"payment_mode":"full_prepayment","payment_subject":"service"}]}});
-            let r = send(
-                http.post(YOO)
-                    .basic_auth(
-                        s(&k["yookassa_shop_id"]),
-                        Some(s(&k["yookassa_secret_key"])),
-                    )
-                    .header("Idempotence-Key", once)
-                    .json(&body),
-            )
-            .await?;
-            (
-                string(&r["id"]),
-                string(&r["confirmation"]["confirmation_url"]),
-            )
-        }
         "stripe" => {
             let units = settlement::minor(v)?.to_string();
             let r = send(
@@ -284,13 +265,6 @@ fn verified(v: &Value, r: &Value) -> bool {
         return false;
     }
     match s(&v["payment_type"]) {
-        "yookassa_qr" => {
-            r["id"] == ext
-                && r["metadata"]["order_id"] == order
-                && r["status"] == "succeeded"
-                && r["paid"] == true
-                && money(v, &r["amount"]["value"], &r["amount"]["currency"])
-        }
         "stripe" => {
             r["id"] == ext
                 && r["client_reference_id"] == order
@@ -389,7 +363,6 @@ async fn check(http: &Client, v: &Value, k: &Value) -> Result<bool> {
     let result=match s(&v["payment_type"]){
         "stripe"=>send(http.get(format!("{STRIPE}/{id}")).bearer_auth(s(&k["stripe_secret_key"]))).await?,
         "cryptobot"=>send(http.get(format!("{CRYPTO}/getInvoices")).header("Crypto-Pay-API-Token",s(&k["cryptobot_api_token"])).query(&[("invoice_ids",ext)])).await?["result"]["items"][0].clone(),
-        "yookassa_qr"=>send(http.get(format!("{YOO}/{id}")).basic_auth(s(&k["yookassa_shop_id"]),Some(s(&k["yookassa_secret_key"])))).await?,
         "platega"=>send(platega_request(http, k, &format!("transaction/{id}"), reqwest::Method::GET)).await?,
         "wata"=>send(http.get(format!("{WATA}/v2/transactions")).bearer_auth(s(&k["wata_jwt_token"])).query(&[("OrderId",order),("PaymentLinkIds",ext),("Statuses","Paid"),("MaxResultCount","100")])).await?,
         "cardlink"=>{let data=send(http.get(format!("{CARD}/status")).bearer_auth(s(&k["cardlink_api_token"])).query(&[("id",ext)])).await?;data.get("success").filter(|x|x.is_object()).cloned().unwrap_or(data)},
@@ -435,6 +408,9 @@ async fn config(app: &App) -> Result<Value> {
     .await
 }
 pub async fn cancel(app: &App, uid: i64, v: &Value) -> Result<()> {
+    if payment::retired(v) {
+        return Ok(());
+    }
     let Some(ext) = v["provider_payment_id"].as_str() else {
         return Ok(());
     };
@@ -502,7 +478,7 @@ fn claim(c: &Connection, id: &str, method: &str) -> Result<()> {
         .is_null(),
         ERR,
     )?;
-    let safe = matches!(method, "yookassa_qr" | "stripe" | "paypal" | "crypto");
+    let safe = matches!(method, "stripe" | "paypal" | "crypto");
     require(c.execute("INSERT INTO payment_effects(order_id,effect_name) VALUES(?,'rust_invoice_create')
         ON CONFLICT(order_id,effect_name) DO UPDATE SET attempts=attempts+1,updated_at=CURRENT_TIMESTAMP
         WHERE ? AND status='started' AND created_at>=datetime('now','-5 hours')",params![id,safe])?==1,"payment_preparation_pending")
@@ -680,10 +656,6 @@ fn wata_requires_payment_for_this_link() {
 #[test]
 fn payment_contracts() {
     let pairs = [
-        (
-            "yookassa_qr",
-            json!({"id":"id","metadata":{"order_id":"ord"},"status":"succeeded","paid":true,"amount":{"value":"25.00","currency":"RUB"}}),
-        ),
         (
             "cryptobot",
             json!({"invoice_id":"id","payload":"ord","status":"paid","currency_type":"fiat","amount":"25","fiat":"RUB"}),

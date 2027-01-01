@@ -485,10 +485,10 @@ def run(executable, fixture):
             _, settings = screen(4, 1, "admin_bot_settings")
             assert "admin_email:config" not in settings and len(settings) <= 11
             assert "admin_telegram" not in settings
-            assert "admin_cfg:open:22" in screen(748, 1, "admin_payments")[1]
+            assert "admin_cfg:open:22" not in screen(748, 1, "admin_payments")[1]
             assert "admin_ref_options" in screen(749, 1, "admin_refs")[1]
             assert "admin_coupons_auto" in screen(750, 1, "admin_codes:coupon")[1]
-            fields, switches = {22}, set()
+            fields, switches = set(), set()
             for i, section in enumerate(["admin_web","admin_limits","admin_notifications","admin_telegram",
                                          "admin_cleanup:open","admin_ref_options","admin_coupons_auto","admin_addons"]):
                 if i < 3 or i == 4:
@@ -501,7 +501,7 @@ def run(executable, fixture):
                         fields.add(int(target.split(":")[-1]))
                     if target.startswith("admin_flag:"):
                         switches.add(int(target.split(":")[-1]))
-            assert fields == set(range(33)), fields
+            assert fields == set(range(33)) - {22}, fields
             assert switches == {3, 4, 18}, switches
             assert "admin_web" in screen(758, 1, "admin_cfg:open:19")[1]
             assert "admin_cleanup:open" in screen(759, 1, "admin_cfg:open:5")[1]
@@ -722,6 +722,7 @@ def run(executable, fixture):
                 method, invoice = outgoing.get(timeout=10)
                 assert method == "sendInvoice" and invoice["currency"] == "XTR", method
                 price = invoice["prices"][0]["amount"]
+                assert not invoice.get("need_email") and not invoice.get("send_email_to_provider")
                 receipt = {"invoice_payload": invoice["payload"], "currency": "XTR", "total_amount": price}
                 for i, amount in [(19, price+1), (20,price)]:
                     incoming.put({"update_id": i, "pre_checkout_query": dict(receipt, **{
@@ -742,7 +743,7 @@ def run(executable, fixture):
                     assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("stars","local-stars-receipt","succeeded")
                 print("Stars invoice, invalid amount rejection and duplicate confirmation passed")
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
-                    for key,value in [("referral_enabled","1"),("referral_reward_type","balance"),("cards_enabled","1"),("cards_provider_token","qa-token"),("cards_currency","RUB"),("cards_yookassa_receipt","1"),("coupon_auto_enabled","1")]:
+                    for key,value in [("referral_enabled","1"),("referral_reward_type","balance"),("cards_enabled","1"),("cards_provider_token","qa-token"),("cards_currency","RUB"),("coupon_auto_enabled","1")]:
                         db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",(key,value))
                 assert "RUB" in screen(251,2,"balance_topup")[0]
                 incoming.put({"update_id":252,"message":{"message_id":252,"from":{"id":2},"chat":{"id":2,"type":"private"},"text":"120,10"}})
@@ -751,7 +752,8 @@ def run(executable, fixture):
                 update(253,2,"fund:12010:cards")
                 method,invoice=outgoing.get(timeout=10)
                 assert method=="sendInvoice" and invoice["prices"][0]["amount"]==12010
-                assert json.loads(invoice["provider_data"])["receipt"]["items"][0]["amount"]["value"]=="120.10"
+                assert invoice["provider_token"] == "qa-token"
+                assert not any(key in invoice for key in ("provider_data", "need_email", "send_email_to_provider", "need_phone_number"))
                 for i in [254,255]:
                     incoming.put({"update_id":i,"message":{"message_id":i,"chat":{"id":2,"type":"private"},"from":{"id":2},
                         "successful_payment":{"currency":"RUB","total_amount":12010,"invoice_payload":invoice["payload"],"telegram_payment_charge_id":"local-card"}}})
@@ -765,9 +767,11 @@ def run(executable, fixture):
                 assert "LINKQA" in screen(256,2,"/start pr_LINKQA")[0]
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     assert db.execute("SELECT count(*) FROM promo_link_visits WHERE code='LINKQA'").fetchone()==(1,)
-                print("Telegram top-up, card receipt and exactly one credit passed")
+                print("Telegram top-up, generic card invoice and exactly one credit passed")
             assert "admin_providers" in screen(146,1,"admin_payments")[1]
-            assert "admin_provider:stripe" in screen(147,1,"admin_providers")[1]
+            providers = screen(147,1,"admin_providers")[1]
+            assert "admin_provider:stripe" in providers and "admin_provider:platega" in providers
+            assert "admin_provider:yookassa_qr" not in providers
             assert "admin_provider_edit:stripe:0" in screen(148,1,"admin_provider:stripe")[1]
             screen(149,1,"admin_provider_toggle:stripe")
             with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:

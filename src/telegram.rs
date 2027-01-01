@@ -480,13 +480,7 @@ async fn expired_devices(app: &App, uid: i64, args: &str) -> Result<Option<Value
     let kid = args.split(':').next().unwrap_or_default().parse::<i64>()?;
     let renewal = db::run(&app.db, move |c| {
         let key = api::owned(c, uid, kid)?;
-        let expired = if n(&key["first_use_duration_ms"]) > 0 {
-            let expiry = n(&key["panel_term_expiry_ms"]);
-            expiry > 0 && expiry <= now() * 1000
-        } else {
-            key["deadline"].as_i64().is_some_and(|end| end <= now())
-        };
-        if !expired {
+        if !api::devices_expired(&key) {
             return Ok(None);
         }
         let info = api::summary(c, uid, kid)?;
@@ -834,6 +828,15 @@ pub async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) ->
             view["_notice"] = json!(format!("order:{id}"));
         }
         return Ok(view);
+    }
+    if v["presentation"] == "unavailable" {
+        return render(
+            app,
+            uid,
+            "payment_unavailable",
+            json!({"payment":v,"kid":v["subscription_id"]}),
+        )
+        .await;
     }
     if v["presentation"] == "placeholder" {
         return render(app, uid, "demo_payment", json!({"payment":v})).await;

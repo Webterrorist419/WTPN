@@ -78,7 +78,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
         "Обновление сайта, сек.",
         "30..86400",
     ),
-    ("cards_yookassa_receipt", "Чеки ЮKassa для Telegram", "0|1"),
+    ("", "", ""), // retired field 22, keep other callback IDs stable
     (
         "referral_attribution_window_hours",
         "Срок привязки реферала, часов",
@@ -128,7 +128,6 @@ fn field_parent(index: usize) -> &'static str {
         8..=10 | 13 | 28 => "admin_telegram",
         14..=18 => "admin_coupons_auto",
         19..=21 => "admin_web",
-        22 => "admin_payments",
         30..=32 => "admin_addons",
         23..=27 | 29 => "admin_ref_options",
         _ => "admin_bot_settings",
@@ -173,7 +172,11 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
     };
     let mut kb = vec![];
     for &(id, label) in flags {
-        let mark = if setting(c, admin::FLAGS[id])? == "1" {
+        let flag = admin::FLAGS
+            .get(id)
+            .filter(|k| !k.is_empty())
+            .ok_or(Fault(BAD))?;
+        let mark = if setting(c, flag)? == "1" {
             "🟢"
         } else {
             "⚪"
@@ -184,7 +187,7 @@ pub fn section(c: &Connection, tab: &str) -> Result<(String, String, Vec<Vec<Val
         )]);
     }
     for (i, (key, label, rule)) in FIELDS.iter().enumerate() {
-        if field_parent(i) != tab {
+        if key.is_empty() || field_parent(i) != tab {
             continue;
         }
         let v = setting(c, key)?;
@@ -369,7 +372,10 @@ pub async fn handle(
             )]);
         }
     } else {
-        let &(key, label, rule) = FIELDS.get(index).ok_or(Fault(BAD))?;
+        let &(key, label, rule) = FIELDS
+            .get(index)
+            .filter(|field| !field.0.is_empty())
+            .ok_or(Fault(BAD))?;
         back = field_parent(index).into();
         title = format!("<b>{}</b>", html(label));
         let current = db::run(&app.db, move |c| setting(c, key)).await?;

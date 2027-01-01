@@ -6,7 +6,6 @@ pub const PROVIDERS: &[(&str, &str)] = &[
     ("stars", ""),
     ("cards", "cards_provider_token cards_currency"),
     ("crypto", "crypto_item_url crypto_secret_key"),
-    ("yookassa_qr", "yookassa_shop_id yookassa_secret_key"),
     ("cryptobot", "cryptobot_api_token"),
     ("wata", "wata_jwt_token"),
     ("platega", "platega_merchant_id platega_secret"),
@@ -485,6 +484,15 @@ pub async fn fetch(app: &App, uid: i64, id: &str) -> Result<Value> {
     let id = id.to_string();
     db::run(&app.db, move |c| order(c, uid, &id)).await
 }
+// Legacy invoices remain in history, but must never expose an old checkout URL
+// or be reissued through another provider. Already confirmed payments still settle.
+pub fn retired(v: &Value) -> bool {
+    v["payment_type"] == "yookassa_qr"
+        || (v["payment_type"] == "cards"
+            && serde_json::from_str::<Value>(s(&v["binding_json"]))
+                .is_ok_and(|meta| meta["yookassa_receipt"] == true))
+}
+
 pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Value> {
     let guard = keys::lock(uid).lock().await;
     let mut v = fetch(app, uid, id).await?;
@@ -504,6 +512,10 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
     }
     let kind = s(&v["payment_type"]).to_owned();
     let presentation = match kind.as_str() {
+        _ if retired(&v) => {
+            v["payment_url"] = Value::Null;
+            "unavailable"
+        }
         "stars" | "cards" => "telegram_invoice",
         "demo" => "placeholder",
         "balance" => "balance",

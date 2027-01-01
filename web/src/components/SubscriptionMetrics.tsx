@@ -6,8 +6,8 @@ import { appText as t } from '../i18n/app';
 import { ru } from '../i18n/ru';
 
 function DeviceUsage({ subscription }: { subscription: SubscriptionView }) {
-  const { data, error } = useResource<{ devices: unknown[] }>(`/subscriptions/${encodeURIComponent(subscription.id)}/devices`);
-  const count = !error && Array.isArray(data?.devices) ? data.devices.length : null;
+  const { data, error } = useResource<{ devices: unknown[]; expired?: boolean }>(`/subscriptions/${encodeURIComponent(subscription.id)}/devices`);
+  const count = !error && !data?.expired && Array.isArray(data?.devices) ? data.devices.length : null;
   const limit = subscription.devices;
   if (count == null && limit == null) return <strong>{t.unknown}</strong>;
   return <strong>{count == null ? '—' : count.toLocaleString(getLanguage())} / {limit ?? '—'}</strong>;

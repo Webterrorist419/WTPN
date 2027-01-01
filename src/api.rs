@@ -435,10 +435,43 @@ pub fn servers(c: &Connection, group: i64) -> Result<Vec<Value>> {
         [group],
     )
 }
+fn configured_key(k: &Value) -> bool {
+    n(&k["server_id"]) > 0 && !s(&k["sub_id"]).is_empty() && !s(&k["panel_email"]).is_empty()
+}
+
+pub fn supports_devices(c: &Connection, k: &Value) -> Result<bool> {
+    Ok(configured_key(k)
+        && setting(c, "device_limit_mode")? == "hwid"
+        && version(s(&k["panel_version"])) >= [3, 7, 0])
+}
+
+pub fn devices_expired(key: &Value) -> bool {
+    if n(&key["first_use_duration_ms"]) > 0 {
+        let expiry = n(&key["panel_term_expiry_ms"]);
+        expiry > 0 && expiry <= now() * 1000
+    } else {
+        key["deadline"].as_i64().is_some_and(|end| end <= now())
+    }
+}
+
+#[test]
+fn device_expiry_respects_first_use_and_permanent_terms() {
+    assert!(!devices_expired(&json!({"deadline":null})));
+    assert!(devices_expired(&json!({"deadline":now()})));
+    assert!(!devices_expired(&json!({"deadline":now()+3600})));
+    for end in [-60000, 0, (now() + 3600) * 1000] {
+        assert!(!devices_expired(
+            &json!({"deadline":1,"first_use_duration_ms":60000,"panel_term_expiry_ms":end})
+        ));
+    }
+    assert!(devices_expired(
+        &json!({"first_use_duration_ms":60000,"panel_term_expiry_ms":now()*1000})
+    ));
+}
+
 pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     let k = owned(c, id, kid)?;
-    let configured =
-        n(&k["server_id"]) > 0 && !s(&k["sub_id"]).is_empty() && !s(&k["panel_email"]).is_empty();
+    let configured = configured_key(&k);
     // Only keys retained after server removal may be discarded before expiry.
     // A newly purchased key awaiting its first configuration is not detached.
     let detached = k["server_id"].is_null()
@@ -547,9 +580,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         actions[format!("key.{name}")] = json!({"allowed":reason.is_none(),"reason":reason});
     }
     let known = !k["traffic_updated_at"].is_null();
-    let devices = configured
-        && setting(c, "device_limit_mode")? == "hwid"
-        && version(s(&k["panel_version"])) >= [3, 7, 0];
+    let devices = supports_devices(c, &k)? && !devices_expired(&k);
     Ok(
         json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"detached":detached,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
     )

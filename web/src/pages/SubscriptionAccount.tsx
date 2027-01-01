@@ -2,7 +2,7 @@ import { text as _tr } from "../i18n/runtime";
 import { ArrowUpRight, History, Pencil, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Operation, Page, Subscription, TrialOffer } from '../api/contracts';
-import { mutationKey } from '../api/client';
+import { ApiError, mutationKey } from '../api/client';
 import { Badge, Button, Dialog, PageHeading, RowButton } from '../components/Ui';
 import { Empty, Failure, Field, Form, Resource } from '../components/Forms';
 import { Home } from './Home';
@@ -58,7 +58,7 @@ function HomeAccountContent() {
   const { navigate, bootstrap, environment } = useApp();
   const state = useSelectedSubscription();
   const { selected } = state;
-  const canConnect = selected?.access_status === 'ready' && selected.state !== 'disabled';
+  const canConnect = selected?.access_status === 'ready' && selected.state !== 'disabled' && selected.state !== 'expired';
   const clientImport = useClientImport(client, canConnect && !environment.native ? selected.id : null);
   const [chooseSubscription, setChooseSubscription] = useState(false);
   const empty = { id: '', name: '', plan: '', state: 'active' as const, expires: t.unknown, remaining: t.unknown, traffic: null, trafficPercent: null, devices: null };
@@ -111,7 +111,7 @@ export function SubscriptionDetails() {
     return <div className="detail-layout">
     <div className="stack"><section className="panel detail-hero">
       <Badge tone={['active', 'trial', 'expiring'].includes(view.state) ? 'success' : 'warning'}>{ru.status[view.state]}</Badge>
-      {item.access_status === 'ready' && <Button className="wide" onClick={() => navigate('connect/' + item.id)}>{t.connect}<ArrowUpRight size={20} aria-hidden="true" /></Button>}
+      {item.access_status === 'ready' && item.state !== 'expired' && <Button className="wide" onClick={() => navigate('connect/' + item.id)}>{t.connect}<ArrowUpRight size={20} aria-hidden="true" /></Button>}
       {item.actions['key.renew.start']?.allowed && <Button className="wide" tone="secondary" onClick={() => navigate('renewal/' + item.id)}>{ru.renew}</Button>}
     </section><SubscriptionMetrics subscription={view} onDevices={item.devices_available ? () => navigate('devices/' + item.id) : undefined} />
       <section className="panel padded"><dl className="detail-list"><div><dt>{t.server}</dt><dd>{item.server_name || t.unknown}</dd></div>
@@ -187,13 +187,26 @@ export function KeyOperation() {
 
 export function Devices() {
   const back = useBack();
-  const { api, param } = useApp();
-  const state = useResource<{ devices: { id: string; device_model: string; device_os: string; last_seen: number | null }[] }>(`/subscriptions/${encodeURIComponent(param)}/devices`);
+  const { api, param, navigate } = useApp();
+  const state = useResource<{ expired?: boolean; can_renew?: boolean; devices: { id: string; device_model: string; device_os: string; last_seen: number | null }[] }>(`/subscriptions/${encodeURIComponent(param)}/devices`);
   const [selected, setSelected] = useState<string>();
   const [key, setKey] = useState(mutationKey);
   const action = useAction();
-  return <><PageHeading title={t.devices} back={back} /><Resource state={state}>{data => <section className="panel form-panel">{!data.devices.length && <Empty />}{data.devices.map(device => <div className="list-row" key={device.id}><span>{device.device_model || device.device_os || t.unknown}<small>{date(device.last_seen)}</small></span><Button tone="quiet" onClick={() => { setSelected(device.id); setKey(mutationKey()); }}>{t.deleteDevice}</Button></div>)}</section>}</Resource>
-    {selected && <Dialog title={t.confirmDevice} onClose={() => setSelected(undefined)}><Button disabled={action.busy} onClick={() => action.run(async () => { await api.request(`/subscriptions/${encodeURIComponent(param)}/devices/${encodeURIComponent(selected)}/delete`, 'POST', {}, key); setSelected(undefined); state.retry(); })}>{t.deleteDevice}</Button><Failure error={action.error} /></Dialog>}
+  return <><PageHeading title={t.devices} back={back} /><Resource state={state}>{data => data.expired
+    ? <section className="panel form-panel">
+        <h2>{ru.status.expired}</h2>
+        {data.can_renew && <Button onClick={() => navigate('renewal/' + param)}>{ru.renew}</Button>}
+      </section>
+    : <section className="panel form-panel">{!data.devices.length && <Empty />}{data.devices.map(device => <div className="list-row" key={device.id}><span>{device.device_model || device.device_os || t.unknown}<small>{date(device.last_seen)}</small></span><Button tone="quiet" onClick={() => { setSelected(device.id); setKey(mutationKey()); }}>{t.deleteDevice}</Button></div>)}</section>}</Resource>
+    {selected && !state.data?.expired && <Dialog title={t.confirmDevice} onClose={() => setSelected(undefined)}><Button disabled={action.busy} onClick={() => action.run(async () => {
+      try {
+        await api.request(`/subscriptions/${encodeURIComponent(param)}/devices/${encodeURIComponent(selected)}/delete`, 'POST', {}, key);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === 'action_unavailable')) throw error;
+      }
+      setSelected(undefined);
+      state.retry();
+     })}>{t.deleteDevice}</Button><Failure error={action.error} /></Dialog>}
   </>;
 }
 

@@ -1,13 +1,13 @@
 //! Telegram Payments for chat. The order id is the invoice payload.
-//! Receipt options are frozen when preparing the first invoice.
 use crate::*;
 
 #[test]
-fn migrate_telegram_receipt_and_effects() -> Result<()> {
+fn telegram_invoice_and_effects() -> Result<()> {
     let mut c = db::open(Path::new(":memory:"), "ru")?;
     let uid = db::user(&c, &Value::Null, "")?;
     c.execute("UPDATE users SET telegram_id=44", [])?;
     set(&c, "cards_provider_token", "test")?;
+    set(&c, "cards_enabled", "1")?;
     let make = |id: &str| -> Result<()> {
         c.execute("INSERT INTO payments(user_id,order_id,payment_type,status,paid_at,purpose,description,charge_amount,charge_currency,nominal_amount_minor,payable_amount_minor)
                    VALUES(?,?,'cards','pending',NULL,'balance_topup','Тест','12.50','RUB',1250,1250)",params![uid,id])?;
@@ -20,16 +20,29 @@ fn migrate_telegram_receipt_and_effects() -> Result<()> {
     make("NEXT")?;
     make("PARTIAL")?;
     let v = payment::order(&c, uid, "OLD")?;
-    let (args, receipt) = arguments(&c, &v)?;
-    assert!(receipt);
-    let r: Value = serde_json::from_str(s(&args["provider_data"]))?;
-    assert_eq!(r["receipt"]["items"][0]["amount"]["value"], "12.50");
+    let args = arguments(&c, &v)?;
+    assert_eq!(args["provider_token"], "test");
+    for key in [
+        "provider_data",
+        "need_email",
+        "send_email_to_provider",
+        "need_phone_number",
+        "send_phone_number_to_provider",
+    ] {
+        assert!(args.get(key).is_none());
+    }
+    c.execute(
+        "UPDATE payment_provider_orders SET metadata_json=? WHERE order_id='NEXT'",
+        [json!({"yookassa_receipt":true}).to_string()],
+    )?;
+    assert!(arguments(&c, &payment::order(&c, uid, "NEXT")?).is_err());
     let mut data = json!({"invoice_payload":"OLD","currency":"RUB","total_amount":1250,"telegram_payment_charge_id":"tg-test"});
     check(&mut c, 44, &data, false)?;
     for _ in 0..2 {
         check(&mut c, 44, &data, true)?;
     }
     data["invoice_payload"] = json!("NEXT");
+    assert!(check(&mut c, 44, &data, false).is_err());
     assert!(check(&mut c, 44, &data, true).is_err());
     c.execute("UPDATE payments SET provider_confirmed_at=CURRENT_TIMESTAMP,fulfillment_status='failed' WHERE order_id='PARTIAL'",[])?;
     settlement::record(&c, "PARTIAL", "purpose", json!({"already_credited":true}))?;
@@ -46,7 +59,7 @@ fn migrate_telegram_receipt_and_effects() -> Result<()> {
 }
 const ERR: &str = "order_unavailable";
 
-fn arguments(c: &Connection, v: &Value) -> Result<(Value, bool)> {
+fn arguments(c: &Connection, v: &Value) -> Result<Value> {
     settlement::validate(v)?;
     let id = s(&v["order_id"]);
     let amount = settlement::minor(v)?;
@@ -69,23 +82,16 @@ fn arguments(c: &Connection, v: &Value) -> Result<(Value, bool)> {
     let shorten = |n| text.chars().take(n).collect::<String>();
     let mut args = json!({"title":title.chars().take(32).collect::<String>(),"description":shorten(255),
         "payload":id,"currency":cur,"prices":[{"label":shorten(80),"amount":amount}]});
-    let mut receipt = false;
     if method == "cards" {
+        require(
+            setting(c, "cards_enabled")? == "1" && !payment::retired(v),
+            "payment_method_unavailable",
+        )?;
         let token = setting(c, "cards_provider_token")?;
         require(!token.trim().is_empty(), "payment_method_unavailable")?;
         args["provider_token"] = json!(token);
-        let meta: Value = serde_json::from_str(s(&v["binding_json"])).unwrap_or_default();
-        receipt = cur == "RUB"
-            && meta["yookassa_receipt"]
-                .as_bool()
-                .unwrap_or(setting(c, "cards_yookassa_receipt")? != "0");
-        if receipt {
-            args["provider_data"]=json!(json!({"receipt":{"customer":{"email":format!("user_{id}@t.me")},
-                 "items":[{"description":shorten(128),"quantity":"1.00","amount":{"value":payment::amount(amount,cur),"currency":cur},
-                 "vat_code":1,"payment_mode":"full_prepayment","payment_subject":"service"}]}}).to_string());
-        }
     }
-    Ok((args, receipt))
+    Ok(args)
 }
 
 pub async fn issue(app: &App, uid: i64, id: &str, chat: i64) -> Result<()> {
@@ -93,10 +99,10 @@ pub async fn issue(app: &App, uid: i64, id: &str, chat: i64) -> Result<()> {
     let mut args=db::run(&app.db,move|c|{
         let v=payment::order(c,uid,&key)?;
         require(one(c,"SELECT telegram_id FROM users WHERE id=?",[uid])?["telegram_id"]==chat,ERR)?;
-        let (args,receipt)=arguments(c,&v)?;
-        c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,purpose,charge_amount,charge_currency,metadata_json)
-            SELECT order_id,payment_type,payment_type,purpose,charge_amount,charge_currency,? FROM payments WHERE order_id=?
-            ON CONFLICT(order_id) DO NOTHING",params![json!({"yookassa_receipt":receipt}).to_string(),key])?;
+        let args=arguments(c,&v)?;
+        c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,purpose,charge_amount,charge_currency)
+            SELECT order_id,payment_type,payment_type,purpose,charge_amount,charge_currency FROM payments WHERE order_id=?
+            ON CONFLICT(order_id) DO NOTHING",[key])?;
         Ok(args)
     }).await?;
     args["chat_id"] = json!(chat);
@@ -121,6 +127,12 @@ pub fn check(c: &mut Connection, chat: i64, p: &Value, paid: bool) -> Result<()>
         ERR,
     )?;
     if !paid {
+        if v["payment_type"] == "cards" {
+            require(
+                setting(c, "cards_enabled")? == "1" && !payment::retired(&v),
+                ERR,
+            )?;
+        }
         return require(
             v["status"] == "pending" && v["provider_confirmed_at"].is_null(),
             ERR,

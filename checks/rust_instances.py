@@ -73,7 +73,19 @@ sleep(){ :; }
             c.executescript((Path(__file__).resolve().parents[1]/f"src/sql/{version}.sql").read_text())
         c.execute("UPDATE schema_version SET version=142")
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('installation_language','ru'),('mail_options','obsolete')")
+        c.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", [
+            ("cards_enabled","1"), ("cards_provider_token","ordinary-token"), ("cards_currency","RUB"),
+            ("cards_yookassa_receipt","1"), ("yookassa_qr_enabled","1"),
+            ("yookassa_shop_id","mock"), ("yookassa_secret_key","old-key"), ("platega_merchant_id","keep")])
+        keep = {"id":"btn_intent_provider_platega","label":"custom","row":4,"is_hidden":False}
+        old = {"id":"btn_intent_provider_yookassa_qr","label":"old"}
+        c.execute("UPDATE pages SET buttons_default=?,buttons_custom=? WHERE page_key='payment_method_select'",
+                  (json.dumps([old,keep]),json.dumps([keep,old])))
         uid=c.execute("INSERT INTO users(telegram_id,referral_code,personal_balance) VALUES(321,'abc',1234)").lastrowid
+        c.execute("""INSERT INTO payments(user_id,order_id,payment_type,status,paid_at,purpose,description,charge_amount,charge_currency,nominal_amount_minor,payable_amount_minor)
+                  VALUES(?,'legacy','yookassa_qr','paid',CURRENT_TIMESTAMP,'balance_topup','QA','12.50','RUB',1250,1250)""", (uid,))
+        c.execute("""INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url)
+                  VALUES('legacy','yookassa_qr','yookassa_qr','historical','https://checkout.invalid')""")
         c.execute("INSERT INTO servers(name,host,port,web_base_path,login,password,protocol) VALUES('Local','127.0.0.1',8888,'/qa/','','','http')")
         c.execute("INSERT INTO vpn_keys(user_id,tariff_id,traffic_used,server_id,panel_email,sub_id) VALUES(?,1,123,1,'qa','preserve')",(uid,))
     c.close()
@@ -81,12 +93,19 @@ sleep(){ :; }
     run("upgrade","prod",root)
     assert free_before == other.read_bytes()
     backup, = db.parent.glob("vpn_bot.v142.*.bak")
-    for path, version in [(db,143),(backup,142)]:
+    for path, version in [(db,144),(backup,142)]:
         with sqlite3.connect(path) as c:
             assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
             assert c.execute("SELECT version FROM schema_version").fetchone()==(version,)
             assert bool(c.execute("SELECT 1 FROM settings WHERE key='mail_options'").fetchone()) == (version==142)
-            if version==143:
+            if version==144:
+                settings = dict(c.execute("SELECT key,value FROM settings"))
+                assert not any("yookassa" in key for key in settings)
+                assert settings["cards_enabled"]=="0" and settings["platega_merchant_id"]=="keep"
+                default,custom = c.execute("SELECT buttons_default,buttons_custom FROM pages WHERE page_key='payment_method_select'").fetchone()
+                assert json.loads(default) == json.loads(custom) == [keep]
+                assert c.execute("""SELECT status,charge_amount FROM payments WHERE order_id='legacy'""").fetchone() == ("paid","12.50")
+                assert c.execute("""SELECT provider_payment_id,payment_url FROM payment_provider_orders WHERE order_id='legacy'""").fetchone() == ("historical",None)
                 assert c.execute("SELECT last_subscription_at FROM users WHERE id=?", (uid,)).fetchone()[0] > 0
             assert c.execute("SELECT u.id,telegram_id,personal_balance,referral_code,traffic_used,sub_id FROM vpn_keys k JOIN users u ON u.id=k.user_id").fetchone()==(uid,321,1234,"abc",123,"preserve")
         c.close()

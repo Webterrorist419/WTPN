@@ -102,7 +102,7 @@ export function Checkout() {
       value = { ...value, order_id: order.order_id, payment_type: value.payment_type ?? order.payment_type ?? undefined };
       savePending(value, value);
       if (!active()) return;
-      if (order.status === 'pending' && !order.provider_confirmed && !order.payment_url) {
+      if (order.status === 'pending' && !order.provider_confirmed && !order.payment_url && order.presentation !== 'unavailable') {
         order = await api.request<Order>('/orders/' + encodeURIComponent(order.order_id) + '/method', 'POST', { payment_type: value.payment_type });
       }
       showOrder(value, order);
@@ -178,18 +178,19 @@ export function OrderStatus() {
       const confirmed = paid || order.provider_confirmed;
       const ready = paid && order.access_status === 'ready';
       const canCheck = order.can_check ?? !(ready || paid && order.purpose === 'balance_topup');
+      const unavailable = order.status === 'pending' && !confirmed && order.presentation === 'unavailable';
       const canceled = order.status === 'canceled';
       const closed = canceled && !canCheck;
-      const title = ready ? t.ready : paid ? order.purpose === 'balance_topup' ? t.paid : t.issuing : confirmed ? t.paymentCompleting : closed ? t.paymentCanceled : order.status === 'pending' ? t.pendingPayment : t.refused;
+      const title = unavailable ? t.methodUnavailable : ready ? t.ready : paid ? order.purpose === 'balance_topup' ? t.paid : t.issuing : confirmed ? t.paymentCompleting : closed ? t.paymentCanceled : order.status === 'pending' ? t.pendingPayment : t.refused;
       return <><section className="panel payment-result" data-ui="payment.status">
         <ol className="payment-progress" aria-label={ru.order}><li className="is-complete"><Check size={18} aria-hidden="true" />{ru.order}</li><li className={confirmed ? 'is-complete' : 'is-current'}>{confirmed && <Check size={18} aria-hidden="true" />}{ru.payment}</li>{order.purpose !== 'balance_topup' && <li className={ready ? 'is-complete' : confirmed ? 'is-current' : ''}>{ready && <Check size={18} aria-hidden="true" />}{ru.access}</li>}</ol>
         <div className={'payment-symbol payment-symbol--' + (ready ? 'ready' : confirmed ? 'issuing' : order.status === 'pending' ? 'pending' : 'refused')} aria-hidden="true">
           {ready || paid && order.purpose === 'balance_topup' ? <CircleCheck size={32} /> : confirmed ? <LoaderCircle size={32} /> : order.status === 'pending' ? <Clock3 size={32} /> : <XCircle size={32} />}
-        </div><div role="status" aria-live="polite"><h2>{title}</h2><p>{ready ? ru.paymentReadyCaption : confirmed && order.purpose !== 'balance_topup' ? ru.paymentIssuingCaption : closed ? t.paymentCanceledCaption : order.status === 'pending' ? t.paymentReturn : confirmed ? t.paid : ru.paymentRefusedCaption}</p></div>
+        </div><div role="status" aria-live="polite"><h2>{title}</h2>{!unavailable && <p>{ready ? ru.paymentReadyCaption : confirmed && order.purpose !== 'balance_topup' ? ru.paymentIssuingCaption : closed ? t.paymentCanceledCaption : order.status === 'pending' ? t.paymentReturn : confirmed ? t.paid : ru.paymentRefusedCaption}</p>}</div>
         <div className="payment-receipt"><div><strong>{ru.order}</strong><span>{order.order_id}</span></div><strong>{money(order.payable_amount_minor, order.base_currency)}</strong></div>
         {order.balance_deduct_minor > 0 && <dl><div><dt>{t.fromBalance}</dt><dd>{money(order.balance_deduct_minor, order.base_currency)}</dd></div></dl>}
         <div className="payment-actions">
-          {!confirmed && order.status === 'pending' && <Button disabled={action.busy} onClick={() => action.run(async () => {
+          {!unavailable && !confirmed && order.status === 'pending' && <Button disabled={action.busy} onClick={() => action.run(async () => {
             const presentation = order.presentation ?? storage.get<string | undefined>(`${session?.account_id}.order.${order.order_id}.presentation`, undefined);
             if (presentation === 'placeholder') { setPlaceholder(true); return; }
             if (order.payment_url) { await environment.payment(order.payment_url, presentation); state.retry(); return; }

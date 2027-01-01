@@ -236,6 +236,30 @@ def exercise(base, database):
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
         print("Detached deletion, draft protection, owner checks, trial history and replay passed")
         subscription_formats(a, database)
+        # The panel fixture has stopped. An expired key must not need a live client.
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('device_limit_mode','hwid')")
+        assert a.call("subscriptions/1")["devices_available"]
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 minute') WHERE id=1")
+        item = a.call("subscriptions/1")
+        assert item["state"] == "expired" and not item["devices_available"]
+        devices = "subscriptions/1/devices"
+        b.call(devices, expected=404)
+        assert a.call(devices) == {"devices": [], "expired": True, "can_renew": True}
+        assert a.call(devices + "/1/delete", {}, expected=409, idem="expired-hwid")["code"] == "action_unavailable"
+        print("Expired devices, ownership and stale removal without 3x-ui passed")
+        with sqlite3.connect(database) as db:
+            db.execute("""INSERT INTO payments(user_id,order_id,payment_type,status,paid_at,purpose,description,charge_amount,charge_currency,nominal_amount_minor,payable_amount_minor)
+                SELECT user_id,'legacy','yookassa_qr','pending',NULL,'balance_topup','QA','12.50','RUB',1250,1250 FROM vpn_keys WHERE id=1""")
+            db.execute("""INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url)
+                VALUES('legacy','yookassa_qr','yookassa_qr','old','https://checkout.invalid')""")
+        a.call("quotes", {"purpose":"key_renewal", "key_id":1, "payment_type":"yookassa_qr", "tariff_id":2}, expected=409, idem="removed-method")
+        for path, body in [("orders/legacy", None), ("orders/legacy/check", {}), ("orders/legacy/method", {"payment_type":"yookassa_qr"})]:
+            order = a.call(path,body)
+            assert order["presentation"]=="unavailable" and not order["can_check"] and not order["payment_url"]
+        assert a.call("orders/legacy/cancel", {})["status"]=="canceled"
+        print("Retired provider blocked, legacy URL hidden and local cancellation passed")
     return a
 
 

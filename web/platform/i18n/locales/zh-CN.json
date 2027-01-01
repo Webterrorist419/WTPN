@@ -176,7 +176,6 @@
   "app.subscription_changed": "订阅已更改。再次检查。",
   "app.subscription_group_unavailable": "所选组不可用于此订阅。再次检查链接。",
   "app.action_unavailable": "该操作当前不可用。",
-  "app.yookassa_qr": "YooKassa",
   "app.demo": "演示",
   "app.preview.2": "预览",
   "api.1": "预览订阅",

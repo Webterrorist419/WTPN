@@ -190,7 +190,7 @@ pub(super) const FLAGS: &[&str] = &[
     "stars_enabled",
     "cards_enabled",
     "cryptobot_enabled",
-    "yookassa_qr_enabled",
+    "", // retired payment flag 8
     "stripe_enabled",
     "wata_enabled",
     "platega_enabled",
@@ -570,7 +570,6 @@ async fn dispatch(
                 buttons.push(line("💳 Платёжные системы","admin_providers"));
                 for (idx,item) in [(4,"admin_groups"),(5,"admin_tariffs"),(6,"admin_rates"),(7,"admin_trials")]{buttons.push(line(&tr(&format!("admin_payments.payments_menu_kb.{idx}")),item));}
                 buttons.push(line("📦 Докупка устройств и трафика","admin_addons"));
-                buttons.push(line("🧾 Чеки ЮKassa для Telegram","admin_cfg:open:22"));
             },
             "admin_groups"=>{
                 parent="admin_payments".into();

@@ -176,7 +176,6 @@
   "app.subscription_changed": "La suscripción ha cambiado. Repita la comprobación.",
   "app.subscription_group_unavailable": "El grupo seleccionado no está disponible para esta suscripción. Compruebe el enlace de nuevo.",
   "app.action_unavailable": "La acción no está disponible actualmente.",
-  "app.yookassa_qr": "YooKassa",
   "app.demo": "Demostración",
   "app.preview.2": "Vista previa",
   "api.1": "Suscripción de vista previa",

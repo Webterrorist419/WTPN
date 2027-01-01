@@ -7,7 +7,6 @@ fn label(id: &str) -> &str {
         "crypto" => "Ya.Seller · USDT",
         "stars" => "Telegram Stars",
         "cards" => "Telegram Payments",
-        "yookassa_qr" => "ЮKassa",
         "cryptobot" => "CryptoBot",
         "wata" => "WATA",
         "platega" => "Platega",

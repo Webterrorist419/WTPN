@@ -272,7 +272,7 @@ async fn main() -> Result<()> {
     }
     if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
-        println!("schema=143 language={lang} port={port}");
+        println!("schema=144 language={lang} port={port}");
         return Ok(());
     }
     let app = Arc::new(Runtime {

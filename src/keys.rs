@@ -169,13 +169,12 @@ pub async fn read(app: &App, uid: i64, kid: i64, action: &str) -> Result<Value> 
         return db::run(&app.db, move |c| api::summary(c, uid, kid)).await;
     }
     if action == "devices" {
-        require(
-            db::run(&app.db, move |c| {
-                Ok(api::summary(c, uid, kid)?["devices_available"] == true)
-            })
-            .await?,
-            "action_unavailable",
-        )?;
+        let summary = db::run(&app.db, move |c| api::summary(c, uid, kid)).await?;
+        if api::devices_expired(&k) {
+            return Ok(json!({"devices":[],"expired":true,
+                "can_renew":summary["actions"]["key.renew.start"]["allowed"]==true}));
+        }
+        require(summary["devices_available"] == true, "action_unavailable")?;
     }
     let panel = connect(app, &k).await?;
     match action {
@@ -309,6 +308,7 @@ pub async fn mutate(
         }
         state["deleted"] = json!(true);
     } else if action == "device" {
+        require(!api::devices_expired(&key), "action_unavailable")?;
         let panel = connect(app, &key).await?;
         if app.cfg.free() {
             let row = panel.record(s(&key["panel_email"])).await?;

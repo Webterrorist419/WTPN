@@ -330,7 +330,7 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 action.insert(format!("btn_key_{verb}"), format!("{verb}:{kid}"));
             }
         }
-        if key["devices_available"] == true {
+        if api::supports_devices(c, &owned)? {
             action.insert("btn_key_devices".into(), format!("devices:{kid}"));
         }
         action.insert("btn_key_devices_back".into(), format!("key:{kid}"));
