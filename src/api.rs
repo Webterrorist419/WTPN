@@ -241,7 +241,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         let v=match p.as_slice(){
             ["bootstrap"]=>{
                 if state.cfg.free(){
-                  let d=edition::donation(c)?;
+                  let d=edition::web_donation(c)?;
                   return Ok(json!({"api_version":1,"edition":"free","donation":d,"auth":auth::settings(),"modules":[],"features":{"subscriptions":true,"trial":false,"promotions":false,"referrals":false,"balance":false,"subscription_import":false,"support_chat":false,"payments":false,"traffic_purchase":false,"device_purchase":false,"paid_renewal":false,"free_subscription":setting(c,"free_enabled")?=="1","donations":d["enabled"]}}))
                 }
                 let trial=offers(c,id)?.iter().any(|o|o["eligible"]==true);

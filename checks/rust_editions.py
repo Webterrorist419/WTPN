@@ -110,10 +110,17 @@ def exercise(root):
             for table in ["payments","balance_operations","trial_activations"]:
                 assert db.execute("SELECT count(*) FROM "+table).fetchone()==(0,)
             db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('donate_on','1'),('donate_url','https://donate.test/')")
-        assert free.call("bootstrap")["donation"]["url"]=="https://donate.test/"
+        # A pre-upgrade Telegram link must never leak into the web button.
+        donation=free.call("bootstrap")["donation"]
+        assert not donation["enabled"] and not donation["url"]
+        with sqlite3.connect(f) as db:
+            db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('donate_web_url','https://web.test/')")
+        assert free.call("bootstrap")["donation"]["url"]=="https://web.test/"
         with sqlite3.connect(f) as db:
             db.execute("UPDATE settings SET value='0' WHERE key='donate_on'")
         assert not free.call("bootstrap")["donation"]["enabled"]
+        with sqlite3.connect(f) as db:
+            db.execute("DELETE FROM settings WHERE key IN ('donate_url','donate_web_url')")
         print("Concurrent issuance, edition isolation, replacement, quota and donation passed")
         pid=login(paid,"paid_user")
         with sqlite3.connect(c) as db:
@@ -149,12 +156,34 @@ def telegram(root,authenticated):
                 assert "free" in screen(2+i,17,cmd)[1]
             assert "admin_free" in screen(10,1,"/admin")[1]
             assert "admin_donate" in screen(11,1,"admin_bot_settings")[1]
-            screen(12,1,"admin_donate:edit:donate_url")
-            message(13,"https://support.example.test/donate")
-            url=browser.call("bootstrap")["donation"]["url"]
-            assert url=="https://support.example.test/donate" and any(v.get("url")==url for v in screen(14,17,"/start")[1].values())
-            screen(15,1,"admin_donate:toggle")
-            assert not browser.call("bootstrap")["donation"]["enabled"]
+            tg="https://t.me/tribute/app?startapp=example"
+            web="https://support.example.test/donate?id=12&source=web"
+            def menu_urls(i):
+                return {v.get("url") for v in screen(i,17,"/start")[1].values()}
+            def website():
+                return browser.call("bootstrap")["donation"]
+            labels=screen(120,1,"admin_donate")[1]
+            assert all("admin_donate:edit:"+k in labels for k in ("donate_url","donate_web_url","donate_title"))
+            screen(121,1,"admin_donate:edit:donate_url")
+            message(122,tg)
+            assert tg in menu_urls(123) and not website()["enabled"] and not website()["url"]
+            screen(124,1,"admin_donate:edit:donate_web_url")
+            message(125,web)
+            urls=menu_urls(126)
+            assert tg in urls and web not in urls and website()["url"]==web
+            screen(127,1,"admin_donate:clear:donate_url")
+            assert tg not in menu_urls(128) and website()["url"]==web
+            screen(129,1,"admin_donate:edit:donate_url")
+            message(130,tg)
+            screen(131,1,"admin_donate:clear:donate_web_url")
+            assert tg in menu_urls(132) and not website()["enabled"] and not website()["url"]
+            screen(133,1,"admin_donate:toggle")
+            screen(134,1,"admin_donate:edit:donate_web_url")
+            message(135,web)
+            assert tg not in menu_urls(136) and not website()["enabled"]
+            screen(137,1,"admin_donate:toggle")
+            assert tg in menu_urls(138) and website()["url"]==web
+            screen(139,1,"admin_donate:toggle")
             assert "admin_free:edit:max_ips" in screen(16,1,"admin_free")[1]
             screen(17,1,"admin_free:toggle:free_enabled")
             assert "приостановлена" in screen(18,17,"free")[0]
@@ -172,7 +201,7 @@ def telegram(root,authenticated):
             assert browser.call("subscriptions/free",{})["id"]==1
             text,buttons=screen(24,17,"cmd_my_keys")
             assert "FREE WTPN" in text and "renew:1" not in buttons and "replace:1" in buttons, (text,buttons)
-            print("Telegram FREE, old callbacks, donation sync, Telegram linking and shared key passed")
+            print("Telegram FREE, old callbacks, independent Telegram and web donations, Telegram linking and shared key passed")
             assert not browser.call("subscriptions/1")["actions"]["key.delete"]["allowed"]
             browser.call("subscriptions/1/delete",{},expected=409,idem="active-delete")
             with sqlite3.connect(dbfile) as db:

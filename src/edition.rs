@@ -73,8 +73,16 @@ pub fn init(c: &mut Connection, cfg: &config::Config) -> Result<String> {
         String::new()
     })
 }
-pub fn donation(c: &Connection) -> Result<Value> {
-    let url = setting(c, "donate_url")?;
+// Keep the old URL on Telegram. A web visitor must never be sent to a bot-only link.
+const DONATE_TG: &str = "donate_url";
+const DONATE_WEB: &str = "donate_web_url";
+
+pub fn web_donation(c: &Connection) -> Result<Value> {
+    donation(c, DONATE_WEB)
+}
+
+fn donation(c: &Connection, key: &str) -> Result<Value> {
+    let url = setting(c, key)?;
     let enabled = free(c)? && setting(c, "donate_on")? == "1" && valid(&url);
     Ok(
         json!({"enabled":enabled,"url":if enabled{url}else{String::new()},"title":setting(c,"donate_title")?}),
@@ -393,7 +401,7 @@ pub fn main_menu(app: &App, c: &Connection, uid: i64) -> Result<Vec<Vec<Value>>>
         btn(s(&app.seed["page.main.button.btn_help"]), "cmd_help"),
     ]);
     kb.last_mut().unwrap()[0]["style"] = json!("primary");
-    let d = donation(c)?;
+    let d = donation(c, DONATE_TG)?;
     if d["enabled"] == true {
         kb.push(vec![json!({"text":d["title"],"url":d["url"]})]);
     }
@@ -437,6 +445,100 @@ pub fn dashboard(c: &Connection) -> Result<Value> {
         ],
     ))
 }
+fn donation_menu(c: &Connection, op: &str, field: &str, value: &str) -> Result<Value> {
+    let mut links = [
+        (DONATE_TG, "Telegram", setting(c, DONATE_TG)?),
+        (DONATE_WEB, "Сайт", setting(c, DONATE_WEB)?),
+    ];
+    let mut enabled = setting(c, "donate_on")? == "1";
+    match op {
+        "save" if field == "donate_title" => {
+            require(
+                !value.is_empty()
+                    && value.chars().count() <= 55
+                    && !value.contains(char::is_control),
+                "invalid_request",
+            )?;
+            set(c, field, value)?;
+        }
+        "save" | "clear" => {
+            // The old single-link delete button had no field.
+            let key = if op == "clear" && field.is_empty() {
+                DONATE_TG
+            } else {
+                field
+            };
+            let first_link = !links.iter().any(|(_, _, url)| valid(url));
+            let (_, _, url) = links
+                .iter_mut()
+                .find(|(k, _, _)| *k == key)
+                .ok_or(Fault("invalid_request"))?;
+            if op == "save" {
+                require(
+                    valid(value) && !value.contains(char::is_control),
+                    "invalid_request",
+                )?;
+                *url = value.to_owned();
+                enabled |= first_link;
+            } else {
+                url.clear();
+            }
+            set(c, key, url)?;
+        }
+        "toggle" => enabled = !enabled,
+        _ => {}
+    }
+    let configured = links.iter().any(|(_, _, url)| valid(url));
+    enabled &= configured;
+    if matches!(op, "save" | "clear" | "toggle") {
+        set(c, "donate_on", if enabled { "1" } else { "0" })?;
+    }
+    let status = if enabled {
+        "🟢 Включено"
+    } else {
+        "⚪ Отключено"
+    };
+    let mut text = format!(
+        "❤️ <b>Поддержка проекта</b>\n{status}\nКнопка «{}»\n",
+        html(&setting(c, "donate_title")?)
+    );
+    let mut kb = vec![];
+    for (key, channel, url) in links {
+        let address = if valid(&url) {
+            format!("<code>{}</code>", html(&url))
+        } else {
+            "не задана".to_owned()
+        };
+        text.push_str(&format!("\n<b>{channel}</b> · {address}"));
+        kb.push(vec![btn(
+            &format!("✏️ Ссылка · {channel}"),
+            &format!("admin_donate:edit:{key}"),
+        )]);
+        if valid(&url) {
+            kb.push(vec![
+                json!({"text":format!("↗️ {channel}"),"url":url}),
+                btn("🗑 Удалить", &format!("admin_donate:clear:{key}")),
+            ]);
+        }
+    }
+    kb.push(vec![btn(
+        "✏️ Название кнопки",
+        "admin_donate:edit:donate_title",
+    )]);
+    if configured {
+        kb.push(vec![btn(
+            if enabled {
+                "Отключить"
+            } else {
+                "Включить"
+            },
+            "admin_donate:toggle",
+        )]);
+    }
+    kb.push(vec![btn("⬅️ Назад", "admin_bot_settings")]);
+    Ok(page(&text, kb))
+}
+
 pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -> Result<Value> {
     let mut args = cmd.split(':');
     let area = args.next().unwrap_or_default().to_owned();
@@ -456,7 +558,8 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
     }
     let fields = if area == "admin_donate" {
         vec![
-            ("donate_url", "Ссылка HTTPS"),
+            (DONATE_TG, "HTTPS-ссылка для Telegram"),
+            (DONATE_WEB, "HTTPS-ссылка для сайта"),
             ("donate_title", "Название кнопки"),
         ]
     } else {
@@ -487,6 +590,15 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
             "access_denied",
         )?;
     }
+    if area == "admin_donate" {
+        return db::run(&app.db, move |c| {
+            let tx = c.transaction()?;
+            let result = donation_menu(&tx, &op, &field, &value)?;
+            tx.commit()?;
+            Ok(result)
+        })
+        .await;
+    }
     let admins = app.cfg.admin_ids.clone();
     db::run(&app.db,move|c|{
  let tx=c.transaction()?;
@@ -508,8 +620,7 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
  if op=="save"{
  require(!value.is_empty()&&!value.contains(char::is_control),"invalid_request")?;
  match field.as_str(){
- "donate_url"=>{require(valid(&value),"invalid_request")?;set(&tx,&field,&value)?;set(&tx,"donate_on","1")?;},
- "donate_title"|"name"=>{require(value.chars().count()<=55,"invalid_request")?;if field=="name"{tx.execute("UPDATE tariffs SET name=? WHERE id=?",params![value,tid])?;}else{set(&tx,&field,&value)?;}},
+ "name"=>{require(value.chars().count()<=55,"invalid_request")?;tx.execute("UPDATE tariffs SET name=? WHERE id=?",params![value,tid])?;},
  _=>{let v=value.parse::<i64>().map_err(|_|Fault("invalid_request"))?;
  require((0..=match field.as_str(){"traffic_limit_gb"=>10000000,"max_ips"=>999,"free_interval"=>5256000,_=>36500}).contains(&v),"invalid_request")?;
  if field.starts_with("free_"){set(&tx,&field,&v.to_string())?;
@@ -519,25 +630,15 @@ pub async fn admin(app: &App, chat: i64, cmd: &str, msg: &Value, prev: &Value) -
  }
  }
  }
- if area=="admin_donate"{
- if op=="clear"{set(&tx,"donate_url","")?;set(&tx,"donate_on","0")?;}
- let url=setting(&tx,"donate_url")?;
- if op=="toggle"&&valid(&url){set(&tx,"donate_on",if num(&tx,"donate_on")?==1{"0"}else{"1"})?;}
- let d=donation(&tx)?;
- let active=d["enabled"]==true;
- title=format!("❤️ Поддержка проекта\n{}\n{}\n{}",if active{"🟢 Включено"}else{"🔴 Отключено"},html(s(&d["title"])),html(&url));
- if valid(&url){kb.push(vec![json!({"text":d["title"],"url":url})]);kb.push(vec![btn(if active{"Отключить"}else{"Включить"},"admin_donate:toggle"),btn("🗑 Удалить ссылку","admin_donate:clear")]);}
- }else{
  if op=="toggle"&&matches!(field.as_str(),"free_enabled"|"free_auto"|"maintenance"){set(&tx,&field,if num(&tx,&field)?==1{"0"}else{"1"})?;}
  title.push_str("⚙️ Бесплатная подписка\nНоль снимает лимит или отключает таймер. Срок и трафик применяются к новым подпискам.\nСерверы и инбаунды настраиваются в группе №1.");
  for (k,name) in [("free_enabled","Выдача"),("free_auto","Автопродление"),("maintenance","Техработы")]{
  kb.push(vec![btn(&format!("{} {name}",if num(&tx,k)?==1{"🟢"}else{"⚪"}),&format!("admin_free:toggle:{k}"))]);}
  kb.push(vec![btn("📱 Режим устройств","admin_cfg:open:0")]);
- }
- for (k,label) in fields{let v=if k.starts_with("free_"){setting(&tx,k)?}else if k.starts_with("donate_"){String::new()}else{let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[tid])?;t[k].as_str().map(str::to_owned).unwrap_or_else(||t[k].to_string())};
+ for (k,label) in fields{let v=if k.starts_with("free_"){setting(&tx,k)?}else{let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[tid])?;t[k].as_str().map(str::to_owned).unwrap_or_else(||t[k].to_string())};
  kb.push(vec![btn(&format!("✏️ {label}  {v}"),&format!("{area}:edit:{k}"))]);}
  }
- kb.push(vec![btn("⬅️ Назад",if area=="admin_donate"{"admin_bot_settings"}else{"admin_panel"})]);
+ kb.push(vec![btn("⬅️ Назад","admin_panel")]);
  tx.commit()?;Ok(page(&title,kb))
  }).await
 }
