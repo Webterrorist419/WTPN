@@ -9,7 +9,7 @@ const YOO: &str = "https://api.yookassa.ru/v3/payments";
 const STRIPE: &str = "https://api.stripe.com/v1/checkout/sessions";
 const WATA: &str = "https://api.wata.pro/api/h2h";
 const CARD: &str = "https://cardlink.link/api/v1/bill";
-const PLATEGA: &str = "https://app.platega.io";
+const PLATEGA: &str = "https://api.payplatform.cc";
 const NOW: &str = "https://api.nowpayments.io/v1";
 async fn send(request: RequestBuilder) -> Result<Value> {
     let res = request
@@ -93,6 +93,32 @@ async fn paypal(http: &Client, k: &Value) -> Result<(String, String)> {
     require(!token.is_empty(), ERR)?;
     Ok((format!("{endpoint}/v2/checkout/orders"), token.to_owned()))
 }
+fn platega_request(
+    http: &Client,
+    k: &Value,
+    path: &str,
+    method: reqwest::Method,
+) -> RequestBuilder {
+    http.request(method, format!("{PLATEGA}/{path}"))
+        .header("X-MerchantId", s(&k["platega_merchant_id"]))
+        .header("X-Secret", s(&k["platega_secret"]))
+}
+
+fn platega_body(v: &Value, k: &Value, amount: Value, desc: &str, back: &str) -> Result<Value> {
+    let uid = n(&v["user_id"]);
+    let merchant = s(&k["platega_merchant_id"]);
+    require(uid > 0 && !merchant.is_empty(), ERR)?;
+    // Platega's no-email contract uses an email-shaped customer identifier.
+    // Scope it to the merchant, without sending logins or Telegram IDs.
+    let identity = digest(format!("wtpn:platega:{merchant}:{uid}"));
+    let buyer = &identity[..32];
+    Ok(json!({
+        "paymentDetails": {"amount": amount, "currency": v["charge_currency"]},
+        "description": desc, "return": back, "failedUrl": back, "payload": v["order_id"],
+        "metadata": {"userId": buyer, "user_email": format!("{buyer}@mail.ru")}
+    }))
+}
+
 async fn create(app: &App, v: &Value, k: &Value) -> Result<(String, String)> {
     let http = &app.http;
     let order = s(&v["order_id"]);
@@ -170,17 +196,22 @@ async fn create(app: &App, v: &Value, k: &Value) -> Result<(String, String)> {
             )
         }
         "wata" => {
-            let r=send(http.post(format!("{WATA}/links/")).bearer_auth(s(&k["wata_jwt_token"])).json(&json!({"amount":amount,"currency":cur,"description":desc,"orderId":order,"successRedirectUrl":back,"failRedirectUrl":back}))).await?;
+            let r=send(http.post(format!("{WATA}/links")).bearer_auth(s(&k["wata_jwt_token"])).json(&json!({"amount":amount,"currency":cur,"description":desc,"orderId":order,"successRedirectUrl":back,"failRedirectUrl":back}))).await?;
             (
                 candidate(&r, &["id", "linkId", "uuid"]),
                 candidate(&r, &["url", "paymentUrl"]),
             )
         }
         "platega" => {
-            let r=send(http.post(format!("{PLATEGA}/v2/transaction/process")).header("X-MerchantId",s(&k["platega_merchant_id"])).header("X-Secret",s(&k["platega_secret"])).json(&json!({"paymentDetails":{"amount":amount,"currency":cur},"description":desc,"return":back,"failedUrl":back,"payload":order}))).await?;
+            let body = platega_body(v, k, amount, &desc, &back)?;
+            let r = send(
+                platega_request(http, k, "v2/transaction/process", reqwest::Method::POST)
+                    .json(&body),
+            )
+            .await?;
             (
-                candidate(&r, &["id", "transactionId", "uuid"]),
-                candidate(&r, &["redirect", "redirectUrl", "url", "paymentUrl"]),
+                candidate(&r, &["transactionId", "id", "uuid"]),
+                candidate(&r, &["url", "redirect", "redirectUrl", "paymentUrl"]),
             )
         }
         "cardlink" => {
@@ -290,6 +321,8 @@ fn verified(v: &Value, r: &Value) -> bool {
         "wata" => r["items"].as_array().is_some_and(|a| {
             a.iter().any(|t| {
                 t["orderId"] == order
+                    && t["kind"] == "Payment"
+                    && t["paymentLinkId"] == ext
                     && t["status"] == "Paid"
                     && money(v, &t["amount"], &t["currency"])
             })
@@ -357,8 +390,8 @@ async fn check(http: &Client, v: &Value, k: &Value) -> Result<bool> {
         "stripe"=>send(http.get(format!("{STRIPE}/{id}")).bearer_auth(s(&k["stripe_secret_key"]))).await?,
         "cryptobot"=>send(http.get(format!("{CRYPTO}/getInvoices")).header("Crypto-Pay-API-Token",s(&k["cryptobot_api_token"])).query(&[("invoice_ids",ext)])).await?["result"]["items"][0].clone(),
         "yookassa_qr"=>send(http.get(format!("{YOO}/{id}")).basic_auth(s(&k["yookassa_shop_id"]),Some(s(&k["yookassa_secret_key"])))).await?,
-        "platega"=>send(http.get(format!("{PLATEGA}/transaction/{id}")).header("X-MerchantId",s(&k["platega_merchant_id"])).header("X-Secret",s(&k["platega_secret"]))).await?,
-        "wata"=>send(http.get(format!("{WATA}/v2/transactions")).bearer_auth(s(&k["wata_jwt_token"])).query(&[("OrderId",order),("Statuses","Paid"),("MaxResultCount","100")])).await?,
+        "platega"=>send(platega_request(http, k, &format!("transaction/{id}"), reqwest::Method::GET)).await?,
+        "wata"=>send(http.get(format!("{WATA}/v2/transactions")).bearer_auth(s(&k["wata_jwt_token"])).query(&[("OrderId",order),("PaymentLinkIds",ext),("Statuses","Paid"),("MaxResultCount","100")])).await?,
         "cardlink"=>{let data=send(http.get(format!("{CARD}/status")).bearer_auth(s(&k["cardlink_api_token"])).query(&[("id",ext)])).await?;data.get("success").filter(|x|x.is_object()).cloned().unwrap_or(data)},
         "myfatoorah"=>send(http.get(format!("{}/v3/invoices/{id}",myfatoorah(k)?)).bearer_auth(s(&k["myfatoorah_api_token"]))).await?["Data"].clone(),
         "paytabs"=>send(http.post(format!("{}/payment/query",paytabs(k)?)).header("Authorization",s(&k["paytabs_server_key"])).json(&json!({"profile_id":s(&k["paytabs_profile_id"]).parse::<i64>()?,"tran_ref":ext}))).await?,
@@ -586,6 +619,65 @@ pub fn crypto_confirm(c: &mut Connection, uid: i64, raw: &str) -> Result<String>
 }
 
 #[test]
+fn platega_contract() -> Result<()> {
+    let http = Client::new();
+    let config = json!({"platega_merchant_id":"merchant","platega_secret":"test"});
+    let mut order = json!({"order_id":"ord","user_id":42,"charge_currency":"RUB"});
+    let body = platega_body(&order, &config, json!(25.75), "VPN", "https://example.org")?;
+    let request = platega_request(
+        &http,
+        &config,
+        "v2/transaction/process",
+        reqwest::Method::POST,
+    )
+    .json(&body)
+    .build()?;
+    assert_eq!(
+        request.url().as_str(),
+        "https://api.payplatform.cc/v2/transaction/process"
+    );
+    assert_eq!(request.headers()["X-MerchantId"], "merchant");
+    assert_eq!(request.headers()["X-Secret"], "test");
+    assert_eq!(
+        body["paymentDetails"],
+        json!({"amount":25.75,"currency":"RUB"})
+    );
+    assert_eq!(body["payload"], "ord");
+    assert!(body.get("paymentMethod").is_none());
+    let buyer = &body["metadata"];
+    assert_eq!(s(&buyer["userId"]).len(), 32);
+    assert_eq!(
+        buyer["user_email"],
+        format!("{}@mail.ru", s(&buyer["userId"]))
+    );
+    order["order_id"] = json!("next");
+    let metadata =
+        |v: &Value| platega_body(v, &config, json!(9), "", "").map(|b| b["metadata"].clone());
+    assert_eq!(metadata(&order)?, *buyer);
+    order["user_id"] = json!(43);
+    assert_ne!(metadata(&order)?, *buyer);
+    order["user_id"] = Value::Null;
+    assert!(metadata(&order).is_err());
+    let payment = json!({"payment_type":"platega","order_id":"ord","provider_payment_id":"tx","charge_currency":"RUB","charge_amount":"25.75"});
+    let mut status = json!({"id":"tx","status":"CONFIRMED","payload":"ord","paymentDetails":body["paymentDetails"]});
+    assert!(verified(&payment, &status));
+    for state in ["PENDING", "CANCELED", "CHARGEBACK"] {
+        status["status"] = json!(state);
+        assert!(!verified(&payment, &status));
+    }
+    Ok(())
+}
+
+#[test]
+fn wata_requires_payment_for_this_link() {
+    let order = json!({"payment_type":"wata","order_id":"ord","provider_payment_id":"link","charge_currency":"RUB","charge_amount":"25"});
+    for (kind, link) in [("Refund", "link"), ("Payment", "another")] {
+        let result = json!({"items":[{"orderId":"ord","kind":kind,"paymentLinkId":link,"amount":25,"currency":"RUB","status":"Paid"}]});
+        assert!(!verified(&order, &result));
+    }
+}
+
+#[test]
 fn payment_contracts() {
     let pairs = [
         (
@@ -602,7 +694,7 @@ fn payment_contracts() {
         ),
         (
             "wata",
-            json!({"items":[{"orderId":"ord","amount":25,"currency":"RUB","status":"Paid"}]}),
+            json!({"items":[{"orderId":"ord","kind":"Payment","paymentLinkId":"id","amount":25,"currency":"RUB","status":"Paid"}]}),
         ),
         (
             "cardlink",

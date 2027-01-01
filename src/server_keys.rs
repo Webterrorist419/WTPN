@@ -28,7 +28,7 @@ pub async fn load(app: &App, sid: i64) -> String {
         let panel = Panel::connect(app, server.clone()).await?;
         let clients = tokio::time::timeout(
             std::time::Duration::from_secs(45),
-            panel_sync::inventory(&panel),
+            panel_sync::import_inventory(&panel),
         )
         .await??;
         db::run(&app.db, move |c| {

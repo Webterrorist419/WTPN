@@ -55,8 +55,11 @@ class Telegram(BaseHTTPRequestHandler):
         if not authorized or not self.server.panel_ready:
             self.send_error(403)
             return
+        if path == "panel/api/clients/list":
+            return self.panel(getattr(self.server, "imports", []))
         if path == "panel/api/clients/list/paged" and getattr(self.server, "imports", None):
-            return self.panel({"total":len(self.server.imports), "items":self.server.imports})
+            items = [{k:v for k,v in row.items() if k != "tgId"} for row in self.server.imports]
+            return self.panel({"total":len(items), "items":items})
         if path == "panel/api/clients/get/client1":
             if self.server.old_removed:
                 return self.panel(None)
@@ -95,7 +98,8 @@ class Telegram(BaseHTTPRequestHandler):
         if self.path.startswith("/qa/"):
             if self.path.endswith("/hwids/phone"):
                 self.server.device_reads = getattr(self.server, "device_reads", 0) + 1
-            self.panel(self.server.devices if self.path.endswith("/hwids/phone") else {})
+            blocked = {"id":18,"deviceModel":"Blocked","blocked":True}
+            self.panel(self.server.devices+[blocked] if self.path.endswith("/hwids/phone") else {})
             return
         method = self.path.rsplit("/", 1)[-1]
         data = self.rfile.read(int(self.headers["Content-Length"]))
@@ -711,6 +715,7 @@ def run(executable, fixture):
                 print("Admin inbound selection, trial and replacement without QR passed")
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     db.execute("UPDATE settings SET value='1' WHERE key='stars_enabled'")
+                    db.execute("UPDATE tariffs SET traffic_limit_gb=2 WHERE id=2")
                 assert "tariff:1:2" in screen(16, 2, "renew:1")[1]
                 assert "pay:1:2:stars" in screen(17, 2, "tariff:1:2")[1]
                 update(18, 2, "pay:1:2:stars")
@@ -809,7 +814,9 @@ def run(executable, fixture):
                 process.wait(timeout=15)
                 time.sleep(.35)  # Drain the prior long poll before starting a new consumer.
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
-                    db.execute("UPDATE tariffs SET traffic_limit_gb=2 WHERE id=2")
+                    # The reset must honor the purchased quota even if the catalog changes.
+                    db.execute("UPDATE tariffs SET traffic_limit_gb=3 WHERE id=2")
+                    assert db.execute("SELECT json_extract(tariff_json,'$.traffic_limit_gb') FROM key_entitlements WHERE key_id=1").fetchone() == (2,)
                     db.execute("UPDATE vpn_keys SET traffic_used=100 WHERE id=1")
                     db.execute("UPDATE rust_key_sync SET month=strftime('%Y-%m','now'),reset_stage='pending' WHERE key_id=1")
                 process = subprocess.Popen([str(Path(executable).resolve())],cwd=work)
@@ -832,7 +839,9 @@ def run(executable, fixture):
                     return screen(i,1,f"admin_k:{op}:{target}:1")
                 assert f"admin_k:show:{target}:1" in select(240,"card")[1]
                 select(241,"custom")
-                confirm(243,typed(242,"8 10 4"))
+                typed(242,"8")
+                typed(1242,"10")
+                confirm(243,typed(1243,"4"))
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     email,sub = db.execute("SELECT panel_email,sub_id FROM vpn_keys WHERE id=1").fetchone()
                 def panel_key():
@@ -1029,7 +1038,8 @@ def run(executable, fixture):
             print("Subscription button without legacy link, media or instructions passed")
             assert f"devices:{kid}" in screen(850,87654,"cmd_my_keys")[1]
             action=f"device:{kid}:17"
-            assert action in screen(851,87654,f"devices:{kid}")[1]
+            title, actions = screen(851,87654,f"devices:{kid}")
+            assert action in actions and f"device:{kid}:18" not in actions and "Blocked" not in title
             # Expire after the user opened the list and the confirmation dialog.
             _, old_options = screen(854,87654,action)
             old_confirm = next(x for x in old_options if x.startswith("unlink:"))

@@ -322,6 +322,26 @@ impl Panel {
         require(key["first_use_duration_ms"].is_null(), "action_unavailable")?;
         self.update_access(key, true).await
     }
+    pub async fn update_client(
+        &self,
+        email: &str,
+        ids: &BTreeSet<i64>,
+        mut body: Value,
+    ) -> Result<()> {
+        // The detail response synthesizes one flow across multiple inbounds.
+        // On panels supporting partial updates, omission preserves each override.
+        if api::version(s(&self.server["panel_version"])) >= [3, 12, 0] {
+            body.as_object_mut().ok_or(Fault(ERR))?.remove("flow");
+        }
+        let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let path = format!(
+            "/panel/api/clients/update/{}?inboundIds={ids}",
+            encode(email)
+        );
+        self.call("POST", &path, body).await?;
+        Ok(())
+    }
+
     pub async fn update_access(&self, key: &Value, plan: bool) -> Result<()> {
         let email = s(&key["panel_email"]);
         let record = self.record(email).await?;
@@ -398,16 +418,8 @@ impl Panel {
             return Ok(());
         }
         payload["enable"] = json!(enabled);
-        let ids = Self::ids(&record)
-            .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let path = format!(
-            "/panel/api/clients/update/{}?inboundIds={ids}",
-            encode(email)
-        );
-        self.call("POST", &path, payload.clone()).await?;
+        self.update_client(email, &Self::ids(&record), payload.clone())
+            .await?;
         let fresh = self.record(email).await?;
         let actual = Self::client(&fresh);
         require(
@@ -462,7 +474,8 @@ impl Panel {
             return Ok(json!({"deleted":true,"state":"completed"}));
         }
         let raw = self.call("POST", &path, Value::Null).await?;
-        let items:Vec<_>=raw.as_array().ok_or(Fault(ERR))?.iter().map(|d|json!({
+        // Blocked HWIDs do not consume slots and 3x-ui forbids removing them.
+        let items:Vec<_>=raw.as_array().ok_or(Fault(ERR))?.iter().filter(|d| !truth(&d["blocked"])).map(|d|json!({
             "id":integer(&d["id"]).to_string(),"first_seen":d["firstSeen"],"last_seen":d["lastSeen"],"user_agent":s(&d["userAgent"]),"device_os":s(&d["deviceOs"]),"os_version":s(&d["osVersion"]),"device_model":s(&d["deviceModel"])
         })).collect();
         Ok(json!({"devices":items}))

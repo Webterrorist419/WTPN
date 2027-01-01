@@ -17,6 +17,33 @@ fn managed(email: &str) -> bool {
         && suffix.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+// Retain only the fields used for reconciliation. In particular /clients/list
+// includes credentials which must never reach the import transaction.
+fn collect_clients(list: &mut BTreeMap<String, Value>, items: Vec<Value>) -> Result<()> {
+    for mut item in items {
+        let email = s(&item["email"]).to_string();
+        require(!email.is_empty(), BAD)?;
+        let compact = json!({"email":email,"tgId":item["tgId"],"subId":item["subId"],"enable":item["enable"],"expiryTime":item["expiryTime"],"totalGB":item["totalGB"],
+            "limitIp":item["limitIp"],"limitHwid":item["limitHwid"],"inboundIds":item["inboundIds"],"traffic":item["traffic"].take()});
+        require(list.insert(email, compact).is_none(), BAD)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn import_inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> {
+    // ClientSlim from /list/paged omits tgId. Read the full list only when
+    // importing ownership, without one extra request per account.
+    let Value::Array(items) = panel
+        .call("GET", "/panel/api/clients/list", Value::Null)
+        .await?
+    else {
+        bail!(Fault(BAD));
+    };
+    let mut list = BTreeMap::new();
+    collect_clients(&mut list, items)?;
+    Ok(list)
+}
+
 pub(crate) async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> {
     let mut list = BTreeMap::new();
     for i in 1..=10000 {
@@ -33,13 +60,7 @@ pub(crate) async fn inventory(panel: &Panel) -> Result<BTreeMap<String, Value>> 
             .ok_or(Fault(BAD))?;
         let items = data["items"].as_array_mut().ok_or(Fault(BAD))?;
         require(!items.is_empty() || total == 0, BAD)?;
-        for mut item in std::mem::take(items) {
-            let email = s(&item["email"]).to_string();
-            require(!email.is_empty(), BAD)?;
-            let compact = json!({"email":email,"tgId":item["tgId"],"subId":item["subId"],"enable":item["enable"],"expiryTime":item["expiryTime"],"totalGB":item["totalGB"],
-                "limitIp":item["limitIp"],"limitHwid":item["limitHwid"],"inboundIds":item["inboundIds"],"traffic":item["traffic"].take()});
-            require(list.insert(email, compact).is_none(), BAD)?;
-        }
+        collect_clients(&mut list, std::mem::take(items))?;
         if list.len() as u64 == total {
             return Ok(list);
         }

@@ -1,5 +1,5 @@
 use crate::*;
-use panel::{Panel, encode};
+use panel::Panel;
 use std::collections::BTreeSet;
 const CHANGED: &str = "panel_identity_changed";
 
@@ -121,17 +121,7 @@ async fn resume(app: &App, row: &Value) -> Result<()> {
         if !snapshot["expiry_time_ms"].is_null() {
             body["expiryTime"] = snapshot["expiry_time_ms"].clone();
         }
-        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        panel
-            .call(
-                "POST",
-                &format!(
-                    "/panel/api/clients/update/{}?inboundIds={list}",
-                    encode(old)
-                ),
-                body,
-            )
-            .await?;
+        panel.update_client(old, &ids, body).await?;
         require(panel.record(old).await?.is_null(), CHANGED)?;
         panel.record(new).await?
     } else {
