@@ -422,7 +422,11 @@ pub fn offers(c: &Connection, uid: i64) -> Result<Vec<Value>> {
 pub fn owned(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     let v = one(
         c,
-        "SELECT k.*,(SELECT is_banned FROM users WHERE id=k.user_id) AS is_banned,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,s.name AS server_name,s.panel_version,coalesce(json_extract(e.tariff_json,'$.name'),t.name) AS tariff_name,coalesce(json_extract(e.tariff_json,'$.group_id'),t.group_id) AS group_id,coalesce(json_extract(e.tariff_json,'$.max_ips'),t.max_ips) AS max_ips,coalesce(json_extract(e.tariff_json,'$.traffic_limit_gb'),t.traffic_limit_gb) AS traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id LEFT JOIN key_entitlements e ON e.key_id=k.id WHERE k.user_id=? AND k.id=?",
+        "SELECT k.*,EXISTS(SELECT 1 FROM trial_activations a JOIN payments p ON p.id=a.payment_id
+            WHERE a.vpn_key_id=k.id AND a.user_id=k.user_id AND a.tariff_id=k.tariff_id
+            AND p.vpn_key_id=k.id AND p.user_id=k.user_id AND p.status='paid' AND p.purpose='trial' AND p.payment_type='trial'
+            AND NOT EXISTS(SELECT 1 FROM payments r WHERE r.vpn_key_id=k.id AND r.purpose='key_renewal' AND r.status='paid')) AS is_trial,
+            (SELECT is_banned FROM users WHERE id=k.user_id) AS is_banned,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,s.name AS server_name,s.panel_version,coalesce(json_extract(e.tariff_json,'$.name'),t.name) AS tariff_name,coalesce(json_extract(e.tariff_json,'$.group_id'),t.group_id) AS group_id,coalesce(json_extract(e.tariff_json,'$.max_ips'),t.max_ips) AS max_ips,coalesce(json_extract(e.tariff_json,'$.traffic_limit_gb'),t.traffic_limit_gb) AS traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id LEFT JOIN key_entitlements e ON e.key_id=k.id WHERE k.user_id=? AND k.id=?",
         [uid, kid],
     )?;
     require(!v.is_null(), "subscription_not_found")?;
@@ -472,6 +476,7 @@ fn device_expiry_respects_first_use_and_permanent_terms() {
 pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     let k = owned(c, id, kid)?;
     let configured = configured_key(&k);
+    let unissued = !configured && k["is_trial"] == 1 && trials::unissued(c, kid)?.is_some();
     // Only keys retained after server removal may be discarded before expiry.
     // A newly purchased key awaiting its first configuration is not detached.
     let detached = k["server_id"].is_null()
@@ -479,8 +484,10 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     let delayed = n(&k["first_use_duration_ms"]) > 0;
     let exhausted = n(&k["traffic_limit"]) > 0 && n(&k["traffic_used"]) >= n(&k["traffic_limit"]);
     let expiry = n(&k["panel_term_expiry_ms"]);
-    let expired = k["deadline"].as_i64().is_some_and(|x| x <= now());
-    let state = if delayed {
+    let expired = !unissued && k["deadline"].as_i64().is_some_and(|x| x <= now());
+    let state = if unissued {
+        "unconfigured"
+    } else if delayed {
         if !configured && (expired || (expiry > 0 && expiry <= now() * 1000)) {
             "expired"
         } else if !configured && k["panel_term_enabled"] == 0 {
@@ -512,7 +519,9 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     } else {
         "active"
     };
-    let deadline = if delayed {
+    let deadline = if unissued {
+        Value::Null
+    } else if delayed {
         if expiry > 0 && state != "state_unavailable" {
             json!(
                 chrono::DateTime::from_timestamp_millis(expiry)
@@ -555,7 +564,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     )?.is_null();
     for (name, ok) in [
         ("rename.start", true),
-        ("renew.start", !free && !delayed),
+        ("renew.start", !free && !delayed && !unissued),
         ("delete", deletable),
         ("configure.start", !configured && active && !exhausted),
         (
@@ -579,10 +588,12 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         };
         actions[format!("key.{name}")] = json!({"allowed":reason.is_none(),"reason":reason});
     }
+    let servers = servers(c, n(&k["group_id"]))?;
+    let waiting = unissued && (servers.len() <= 1 || !pending.is_empty());
     let known = !k["traffic_updated_at"].is_null();
     let devices = supports_devices(c, &k)? && !devices_expired(&k);
     Ok(
-        json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"detached":detached,"access_status":if configured{"ready"}else{"unconfigured"},"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers(c,n(&k["group_id"]))?}),
+        json!({"id":kid,"name":k["custom_name"],"device_limit":k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"])),"tariff_id":k["tariff_id"],"tariff_name":k["tariff_name"],"server_id":k["server_id"],"server_name":k["server_name"],"expires_at":deadline,"first_use_duration_ms":k["first_use_duration_ms"],"created_at":k["created_at"],"state":state,"detached":detached,"access_status":if configured{"ready"}else if waiting{"pending"}else{"unconfigured"},"awaiting_activation":unissued,"traffic":{"used_bytes":k["traffic_used"],"limit_bytes":k["traffic_limit"],"known":known,"updated_at":k["traffic_updated_at"],"source":if known{"panel"}else{"unknown"}},"devices_available":devices,"actions":actions,"pending_operations":pending,"servers":servers}),
     )
 }
 pub fn version(raw: &str) -> [u32; 3] {

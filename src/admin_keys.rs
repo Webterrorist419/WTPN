@@ -221,13 +221,16 @@ fn card(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     let v = api::summary(c, uid, kid)?;
     let mut lines = vec![];
     let button = |name: &str, act: &str| btn(name, &format!("admin_k:{act}:{uid}:{kid}"));
-    if v["state"] == "active" {
+    if v["access_status"] == "ready" && matches!(s(&v["state"]), "active" | "awaiting_first_use") {
         lines.push(vec![button("📋 Показать подписку", "show")]);
+    }
+    if !edition::free(c)? && trials::repairable(&k, &v) {
+        lines.push(vec![button("🔄 Проверить и восстановить 3x-ui", "repair")]);
     }
     if edition::free(c)? && v["devices_available"] == true {
         lines.push(vec![button("📱 Устройства", "devices")]);
     }
-    if k["first_use_duration_ms"].is_null() {
+    if k["first_use_duration_ms"].is_null() && v["awaiting_activation"] != true {
         lines.push(vec![
             button("📅 Продлить", "extend"),
             button("📋 Сменить план", "plan"),
@@ -246,6 +249,37 @@ fn card(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
         fmt(&k["traffic_limit"])
     };
     let devices = k["max_ips_override"].as_i64().unwrap_or(n(&k["max_ips"]));
+    let mut details = String::new();
+    if k["is_trial"] == 1 {
+        let status = match s(&v["state"]) {
+            "expired" => "Срок истёк",
+            "awaiting_first_use" => "Ожидает первого подключения",
+            "active" => "Активна",
+            "disabled" => "Отключена",
+            "exhausted" => "Трафик исчерпан",
+            "unconfigured" if v["awaiting_activation"] == true => "Ожидает выдачи в 3x-ui",
+            "unconfigured" => "Не настроена",
+            _ => "Статус не подтверждён",
+        };
+        details = format!("\nПробная · {status}");
+        if !s(&k["panel_email"]).is_empty() {
+            details.push_str(&format!(
+                "\nКлиент 3x-ui <code>{}</code>",
+                html(s(&k["panel_email"]))
+            ));
+        }
+    }
+    let term = if let Some(date) = v["expires_at"].as_str() {
+        format!("Срок до {}", html(date))
+    } else if v["awaiting_activation"] == true {
+        "Отсчёт срока ещё не начался".into()
+    } else if v["state"] == "state_unavailable" {
+        "Срок не подтверждён".into()
+    } else if n(&k["first_use_duration_ms"]) > 0 {
+        "Отсчёт с первого подключения".into()
+    } else {
+        "Срок до ∞".into()
+    };
     let state = if !lifecycle::available(c, kid)? {
         "\n⏳ Есть незавершённая операция"
     } else {
@@ -253,19 +287,10 @@ fn card(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     };
     Ok(page(
         &format!(
-            "🔑 <b>#{kid} · {}</b>\n{} · {}\nСрок до {}\nТрафик {} / {limit} ГиБ\nУстройств {devices}{state}",
+            "🔑 <b>#{kid} · {}</b>\n{} · {}\n{term}\nТрафик {} / {limit} ГиБ\nУстройств {devices}{details}{state}",
             html(s(&k["custom_name"])),
             html(s(&k["tariff_name"])),
             html(s(&k["server_name"])),
-            html(
-                v["expires_at"]
-                    .as_str()
-                    .unwrap_or(if n(&k["first_use_duration_ms"]) > 0 {
-                        "первого подключения"
-                    } else {
-                        "∞"
-                    })
-            ),
             fmt(&k["traffic_used"])
         ),
         lines,
@@ -394,11 +419,46 @@ pub async fn handle(
         ));
     }
     if op == "card" {
+        let stale = db::run(&app.db, move |c| {
+            let k = api::owned(c, uid, kid)?;
+            Ok(k["is_trial"] == 1
+                && n(&k["first_use_duration_ms"]) > 0
+                && n(&k["server_id"]) > 0
+                && n(&k["panel_term_checked_at"]) < now() - 360)
+        })
+        .await?;
+        if stale {
+            keys::read(app, uid, kid, "summary").await?;
+        }
         return db::run(&app.db, move |c| card(c, uid, kid)).await;
+    }
+    if op == "repair" && !app.cfg.free() {
+        let message = match trials::repair(app, uid, kid).await {
+            Ok(msg) => msg,
+            Err(e) => match e.downcast_ref::<Fault>() {
+                Some(Fault("panel_identity_changed")) => {
+                    "⚠️ В 3x-ui другая привязка. Проверьте клиента вручную."
+                }
+                Some(Fault("action_unavailable")) => {
+                    "⛔ Восстановление недоступно. Проверьте срок, лимиты и статус подписки."
+                }
+                Some(Fault("server_full" | "server_unavailable")) => {
+                    "⚠️ Проверьте сервер, инбаунды и лимит пользователей."
+                }
+                _ => {
+                    "⚠️ Не удалось подтвердить клиента в 3x-ui. Проверьте соединение и настройки сервера."
+                }
+            },
+        };
+        return Ok(page(message, vec![back]));
     }
     if op == "show" {
         let active = db::run(&app.db, move |c| api::summary(c, uid, kid)).await?;
-        require(active["state"] == "active", "action_unavailable")?;
+        require(
+            active["access_status"] == "ready"
+                && matches!(s(&active["state"]), "active" | "awaiting_first_use"),
+            "action_unavailable",
+        )?;
         let mut v = telegram::delivery(app, uid, kid).await?;
         v["reply_markup"]["inline_keyboard"] = json!([
             [v["reply_markup"]["inline_keyboard"][0][0]],

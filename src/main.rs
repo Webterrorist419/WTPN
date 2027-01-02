@@ -44,6 +44,7 @@ mod subscriptions;
 mod support;
 mod telegram;
 mod traffic;
+mod trials;
 mod ui;
 mod uploads;
 use anyhow::{Context, Result, anyhow, bail, ensure};

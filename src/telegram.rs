@@ -622,7 +622,27 @@ async fn user_action(
             }
         }
         ["activate", _] => {
-            let r = keys::activate(app, uid, key, idem, "telegram".into()).await?;
+            let r = match keys::activate(app, uid, key, idem, "telegram".into()).await {
+                Err(e) if matches!(e.downcast_ref::<Fault>(), Some(Fault("panel_unavailable"))) => {
+                    return Ok(page(
+                        s(&app.seed["access.unavailable"]),
+                        vec![vec![home(app)]],
+                    ));
+                }
+                r => r?,
+            };
+            if r["state"] == "retryable_failure" {
+                return Ok(page(
+                    s(&app.seed["access.pending"]),
+                    vec![
+                        vec![btn(
+                            s(&app.seed["page.main.button.btn_my_keys"]),
+                            &format!("key:{}", r["key_id"]),
+                        )],
+                        vec![home(app)],
+                    ],
+                ));
+            }
             if !r["ok"].as_bool().unwrap_or(false) {
                 "trial_already_used"
             } else {
@@ -885,5 +905,19 @@ pub async fn key_card(app: &App, uid: i64, key: i64) -> Result<Value> {
             .await
             .unwrap_or_default();
     }
-    render(app, uid, "key_details", ctx).await
+    let unavailable = ctx["summary"]["access_status"] == "ready"
+        && ctx["access"]["url"].is_null()
+        && matches!(
+            s(&ctx["summary"]["state"]),
+            "active" | "awaiting_first_use" | "state_unavailable"
+        );
+    let mut page = render(app, uid, "key_details", ctx).await?;
+    if unavailable {
+        page["text"] = json!(format!(
+            "{}\n\n{}",
+            s(&page["text"]),
+            s(&app.seed["access.unavailable"])
+        ));
+    }
+    Ok(page)
 }

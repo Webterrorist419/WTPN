@@ -69,13 +69,13 @@ export function subscriptionView(item: Subscription): SubscriptionView {
   const state = special ?? (item.access_status === 'pending' ? 'pending' : item.state === 'unconfigured' ? 'unconfigured' : item.state === 'disabled' ? 'disabled' : item.state === 'exhausted' ? 'traffic' : item.state === 'expired' ? 'expired' : item.state !== 'active' ? 'unknown' : days != null && days > 0 && days <= 3 && !item.first_use_duration_ms ? 'expiring' : 'active');
   const used = item.traffic?.known ? item.traffic.used_bytes : null;
   const limit = item.traffic?.limit_bytes;
-  const unlimited = item.expires_at === null && !item.first_use_duration_ms && ['active', 'unconfigured', 'exhausted'].includes(item.state);
+  const unlimited = !item.awaiting_activation && item.expires_at === null && !item.first_use_duration_ms && ['active', 'unconfigured', 'exhausted'].includes(item.state);
   const timedExpiry = item.first_use_duration_ms && end && days != null
     ? end.toLocaleString(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : null;
   const purchased = item.first_use_duration_ms ? duration(item.first_use_duration_ms / 3600000, 'hour') : null;
   return { id: String(item.id), name: item.name || `${t.subscription} ${item.id}`, plan: item.tariff_name ?? t.unknown,
     state, expiryLabel: unlimited || state === 'awaiting_first_use' ? ru.period : ru.expires,
-    expires: unlimited ? t.unlimited : state === 'awaiting_first_use' && purchased ? purchased : timedExpiry ?? date(item.expires_at),
+    expires: item.awaiting_activation ? ru.status[state] : unlimited ? t.unlimited : state === 'awaiting_first_use' && purchased ? purchased : timedExpiry ?? date(item.expires_at),
     remaining: unlimited ? t.unlimited : state === 'awaiting_first_use' && purchased ? purchased : days == null || remainingMs == null ? t.unknown :
       item.first_use_duration_ms ? duration(Math.max(0, Math.ceil(remainingMs / 3600000)), 'hour') :
         _tr("Checkout.1", {p0: Math.max(0, days), count: Math.max(0, days)}),

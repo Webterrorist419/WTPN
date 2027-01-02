@@ -67,6 +67,14 @@ pub(crate) fn issue(c: &Connection, uid: i64, tariff: &Value) -> Result<i64> {
     c.execute("INSERT INTO vpn_keys(user_id,tariff_id,custom_name,expires_at,traffic_limit,first_use_duration_ms) VALUES(?,?,?,CASE WHEN ?=0 OR ? IS NOT NULL THEN NULL ELSE datetime('now','+'||?||' days') END,?,?)",params![uid,n(&tariff["id"]),name,days,delay,days,traffic,delay])?;
     Ok(c.last_insert_rowid())
 }
+fn has_room(c: &Connection, sid: i64, uid: i64) -> Result<bool> {
+    let cap=one(c,"SELECT max_users,
+            (SELECT count(DISTINCT user_id) FROM vpn_keys WHERE server_id=?1 AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND user_id<>?2)
+            + (SELECT count(DISTINCT user_id) FROM server_capacity_reservations WHERE server_id=?1 AND user_id<>?2) AS occupied
+        FROM servers WHERE id=?1",[sid,uid])?;
+    Ok(!cap.is_null() && (n(&cap["max_users"]) == 0 || n(&cap["max_users"]) > n(&cap["occupied"])))
+}
+
 pub fn trial(c: &mut Connection, uid: i64, oid: i64, idem: &str, source: &str) -> Result<Value> {
     validate_idem(idem)?;
     let tx = c.transaction()?;
@@ -96,8 +104,19 @@ pub fn trial(c: &mut Connection, uid: i64, oid: i64, idem: &str, source: &str) -
             [tid],
         )?;
         require(!t.is_null(), "tariff_unavailable")?;
+        let servers = api::servers(&tx, n(&t["group_id"]))?;
+        let mut available = false;
+        for server in &servers {
+            if has_room(&tx, n(&server["id"]), uid)? {
+                available = true;
+                break;
+            }
+        }
+        require(available, "panel_unavailable")?;
         let kid = draft(&tx, uid, &t)?;
-        tx.execute("INSERT INTO payments(user_id,tariff_id,order_id,payment_type,vpn_key_id,period_days,status,purpose,base_currency,fulfillment_status,fulfilled_at) VALUES(?,?,'trial-pending','trial',?,?,'paid','trial',?,'completed',CURRENT_TIMESTAMP)",params![uid,tid,kid,n(&t["duration_days"]),setting(&tx,"base_currency")?])?;
+        // Reserve once. Do not spend the trial term while 3x-ui is unavailable.
+        tx.execute("UPDATE vpn_keys SET expires_at=NULL WHERE id=?", [kid])?;
+        tx.execute("INSERT INTO payments(user_id,tariff_id,order_id,payment_type,vpn_key_id,period_days,status,purpose,base_currency,fulfillment_status,fulfilled_at) VALUES(?,?,'trial-pending','trial',?,?,'paid','trial',?,'pending',NULL)",params![uid,tid,kid,n(&t["duration_days"]),setting(&tx,"base_currency")?])?;
         let pid = tx.last_insert_rowid();
         let order = order_id(pid);
         tx.execute(
@@ -105,7 +124,6 @@ pub fn trial(c: &mut Connection, uid: i64, oid: i64, idem: &str, source: &str) -
             params![order, pid],
         )?;
         tx.execute("INSERT INTO trial_activations(user_id,offer_id,tariff_id,group_id,vpn_key_id,payment_id) VALUES(?,?,?,?,?,?)",[uid,oid,tid,n(&t["group_id"]),kid,pid])?;
-        tx.execute("UPDATE users SET used_trial=1 WHERE id=?", [uid])?;
         result = json!({"ok":true,"key_id":kid,"order_id":order});
     }
     tx.execute("INSERT INTO account_operations(id,user_id,kind,idempotency_key,fingerprint,request_json,result_json,order_id,created_at,completed_at) VALUES(?,?,'trial.activate',?,?,?,?,?,unixepoch(),unixepoch())",params![op,uid,idem,fingerprint,json!({"inputs":{"offer_id":oid},"source":source}).to_string(),result.to_string(),result["order_id"].as_str()])?;
@@ -133,7 +151,9 @@ pub async fn activate(
         let state = if k["access_status"] == "ready" {
             "ready"
         } else if servers.is_empty() {
-            "unavailable"
+            result["ok"] = json!(false);
+            result["reason"] = json!("panel_unavailable");
+            "retryable_failure"
         } else if servers.len() > 1 {
             "awaiting_server"
         } else {
@@ -148,7 +168,16 @@ pub async fn activate(
             .await
             {
                 Ok(_) => "ready",
-                Err(_) => "retryable_failure",
+                Err(_) => {
+                    let current = db::run(&app.db, move |c| api::summary(c, uid, kid)).await?;
+                    if current["access_status"] == "ready" {
+                        "ready"
+                    } else {
+                        result["ok"] = json!(false);
+                        result["reason"] = json!("panel_unavailable");
+                        "retryable_failure"
+                    }
+                }
             }
         };
         result["state"] = json!(state);
@@ -179,6 +208,9 @@ pub async fn read(app: &App, uid: i64, kid: i64, action: &str) -> Result<Value> 
     let panel = connect(app, &k).await?;
     match action {
         "access" => {
+            if k["is_trial"] == 1 {
+                trials::verify(&k, &panel.record(s(&k["panel_email"])).await?)?;
+            }
             let format = db::run(&app.db, |c| subscriptions::Format::current(c)).await?;
             let url = panel.subscription(s(&k["sub_id"]), format).await?;
             let mut result = json!({"subscription_id":kid,"url":url});
@@ -260,8 +292,7 @@ pub async fn mutate(
         let mut request=json!({"inputs":{"key_id":kid,"details":data}});
         if matches!(act.as_str(),"configure"|"replace"){
             require(summary["servers"].as_array().unwrap().iter().any(|v|v["id"]==sid),"server_unavailable")?;
-            let cap=one(&tx,"SELECT max_users,(SELECT count(DISTINCT user_id) FROM vpn_keys WHERE server_id=? AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND user_id<>?)+(SELECT count(DISTINCT user_id) FROM server_capacity_reservations WHERE server_id=? AND user_id<>?) AS occupied FROM servers WHERE id=?",[sid,uid,sid,uid,sid])?;
-            require(n(&cap["max_users"])==0||n(&cap["max_users"])>n(&cap["occupied"]),"server_full")?;
+            require(has_room(&tx,sid,uid)?, "server_full")?;
             tx.execute("INSERT INTO server_capacity_reservations(server_id,user_id,token) VALUES(?,?,?)",params![sid,uid,op])?;
             let user=one(&tx,"SELECT telegram_id,username FROM users WHERE id=?",[uid])?;
             let prefix=if edition::free(&tx)?{format!("free_wtpn_{}_{uid}",setting(&tx,"client_namespace")?)}else if user["telegram_id"].is_null(){format!("site_{uid}")}else{format!("user_{}",user["username"].as_str().map(str::to_string).unwrap_or_else(||n(&user["telegram_id"]).to_string()))};
@@ -296,7 +327,31 @@ pub async fn mutate(
         v["operation_id"] = json!(op);
         return Ok(v);
     }
-    let mut key = db::run(&app.db, move |c| api::owned(c, uid, kid)).await?;
+    let configure = action == "configure";
+    let (mut key, trial_days) = db::run(&app.db, move |c| {
+        let k = api::owned(c, uid, kid)?;
+        let trial = if configure && k["is_trial"] == 1 && k["server_id"].is_null() {
+            let days = trials::unissued(c, kid)?;
+            if days.is_some() {
+                require(
+                    api::servers(c, n(&k["group_id"]))?
+                        .iter()
+                        .any(|v| v["id"] == sid),
+                    "server_unavailable",
+                )?;
+            } else {
+                require(
+                    !one(c, "SELECT 1 FROM rust_detached_keys WHERE key_id=?", [kid])?.is_null(),
+                    "action_unavailable",
+                )?;
+            }
+            days
+        } else {
+            None
+        };
+        Ok((k, trial))
+    })
+    .await?;
     let mut state = json!({"key_id":kid,"state":"completed"});
     let delete = action == "delete";
     if delete {
@@ -334,13 +389,20 @@ pub async fn mutate(
                 require(remaining > 0, "action_unavailable")?;
                 key["traffic_limit_override"] = json!(remaining);
             }
-            let client = panel
-                .add(email, sub, &key, n(&request["tg"]), request["hwid"] == true)
-                .await?;
+            let client = if let Some(days) = trial_days {
+                trials::provision(&panel, &request, &mut key, days).await?
+            } else {
+                panel
+                    .add(email, sub, &key, n(&request["tg"]), request["hwid"] == true)
+                    .await?
+            };
             let new = request.clone();
             db::run(&app.db,move|c|{
                 let tx=c.transaction()?;
                 require(tx.execute("UPDATE vpn_keys SET server_id=?,panel_email=?,sub_id=?,panel_term_expiry_ms=?,panel_term_enabled=1,panel_term_checked_at=unixepoch() WHERE id=? AND user_id=? AND sub_id IS ?",params![sid,s(&new["email"]),s(&new["sub"]),n(&client["expiryTime"]),kid,uid,new["old_sub"].as_str()])?==1,"idempotency_conflict")?;
+                if trial_days.is_some() {
+                    trials::finish(&tx,uid,kid,n(&client["expiryTime"]))?;
+                }
                 tx.execute("INSERT OR REPLACE INTO rust_traffic_offsets(key_id,sub_id,carried) SELECT id,sub_id,coalesce(traffic_used,0) FROM vpn_keys WHERE id=?",[kid])?;
                 tx.commit()?;
                 Ok(())
@@ -375,6 +437,10 @@ fn single_trial() -> Result<()> {
         "UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1",
         [],
     )?;
+    assert!(trial(&mut c, uid, 1, "req", "site").is_err());
+    assert!(available(&c, uid)?);
+    c.execute("INSERT INTO servers(name,host,port,web_base_path,login,password,protocol) VALUES('Local','127.0.0.1',1,'/qa/','','','http')",[])?;
+    c.execute("INSERT INTO server_groups VALUES(1,1)", [])?;
     let a = trial(&mut c, uid, 1, "req", "site")?;
     assert_eq!(a, trial(&mut c, uid, 1, "req", "site")?);
     assert_eq!(trial(&mut c, uid, 1, "other", "site")?["ok"], false);
@@ -382,7 +448,8 @@ fn single_trial() -> Result<()> {
     let kid = n(&a["key_id"]);
     let v = api::summary(&c, uid, kid)?;
     assert_eq!(v["first_use_duration_ms"], 10800000);
-    assert_eq!(v["state"], "awaiting_first_use");
+    assert_eq!(v["access_status"], "pending");
+    assert_eq!(v["state"], "unconfigured");
     assert!(api::owned(&c, uid + 1, kid).is_err());
     db::check(&c)
 }

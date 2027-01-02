@@ -111,6 +111,7 @@ export function SubscriptionDetails() {
     return <div className="detail-layout">
     <div className="stack"><section className="panel detail-hero">
       <Badge tone={['active', 'trial', 'expiring'].includes(view.state) ? 'success' : 'warning'}>{ru.status[view.state]}</Badge>
+      {item.access_status === 'pending' && <Button className="wide" tone="secondary" onClick={state.retry}>{t.checkOperation}</Button>}
       {item.access_status === 'ready' && item.state !== 'expired' && <Button className="wide" onClick={() => navigate('connect/' + item.id)}>{t.connect}<ArrowUpRight size={20} aria-hidden="true" /></Button>}
       {item.actions['key.renew.start']?.allowed && <Button className="wide" tone="secondary" onClick={() => navigate('renewal/' + item.id)}>{ru.renew}</Button>}
     </section><SubscriptionMetrics subscription={view} onDevices={item.devices_available ? () => navigate('devices/' + item.id) : undefined} />

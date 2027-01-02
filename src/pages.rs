@@ -48,6 +48,7 @@ fn money(v: &Value) -> String {
 fn key_vars(k: &Value, texts: &Value) -> BTreeMap<String, String> {
     let mut vars = BTreeMap::new();
     let status = match s(&k["state"]) {
+        _ if k["awaiting_activation"] == true => s(&texts["access.pending"]),
         "expired" | "disabled" => s(&texts["key.status.expired"]),
         "exhausted" => s(&texts["key.status.traffic_exhausted"]),
         _ if k["detached"] == true => "🟠",
@@ -87,11 +88,13 @@ fn key_vars(k: &Value, texts: &Value) -> BTreeMap<String, String> {
             "expires_at",
             k["expires_at"]
                 .as_str()
-                .unwrap_or(if n(&k["first_use_duration_ms"]) > 0 {
-                    "⏳"
-                } else {
-                    s(&texts["format.duration_unlimited"])
-                })
+                .unwrap_or(
+                    if k["awaiting_activation"] == true || n(&k["first_use_duration_ms"]) > 0 {
+                        "⏳"
+                    } else {
+                        s(&texts["format.duration_unlimited"])
+                    },
+                )
                 .to_string(),
         ),
     ] {

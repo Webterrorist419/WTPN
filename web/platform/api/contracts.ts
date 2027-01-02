@@ -26,7 +26,7 @@ export interface Subscription {
   id: number; name: string | null; tariff_id: number; tariff_name: string | null;
   server_id: number | null; server_name: string | null; expires_at: string | null; created_at: string | null;
   first_use_duration_ms?: number | null;
-  state: string; access_status: string;
+  state: string; access_status: string; awaiting_activation?: boolean;
   traffic: { used_bytes: number | null; limit_bytes: number | null; known: boolean; updated_at: string | null; source: string };
   device_limit?: number | null; devices_available: boolean; actions: Record<string, { allowed: boolean; reason: string | null }>;
   pending_operations: { id: string; kind: string; created_at: number }[];

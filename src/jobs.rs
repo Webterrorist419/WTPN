@@ -19,6 +19,9 @@ fn cleanup(c: &mut Connection) -> Result<()> {
 }
 
 async fn recover_keys(app: &App) -> Result<()> {
+    if !app.cfg.free() {
+        trials::recover(app).await?;
+    }
     let mut cursor = 0;
     loop {
         // Only replay requests whose complete, durable inputs are understood by this build.

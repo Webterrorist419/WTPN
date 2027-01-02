@@ -49,6 +49,13 @@ def subscription_formats(browser, database):
                "subJsonEnable": True, "subJsonURI": "https://json.example/custom/"}
 
     class Settings(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/qa/panel/api/clients/get/qa"
+            self.send_response(200)
+            self.end_headers()
+            client = dict(email="qa", subId="abc123", enable=True, expiryTime=0, inboundIds=[1])
+            self.wfile.write(json.dumps(dict(success=True, obj=client)).encode())
+
         def do_POST(self):
             assert self.path == "/qa/panel/api/setting/all"
             self.send_response(200)
@@ -60,9 +67,10 @@ def subscription_formats(browser, database):
         thread.start()
         try:
             with sqlite3.connect(database) as db:
-                db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version)
-                           VALUES('QA','127.0.0.1',?,'/qa/','','','http','fixture','3.12.0')""", (panel.server_port,))
+                db.execute("""INSERT INTO servers(id,name,host,port,web_base_path,login,password,protocol,api_token,panel_version)
+                           VALUES(1,'QA','127.0.0.1',?,'/qa/','','','http','fixture','3.12.0')""", (panel.server_port,))
                 db.execute("UPDATE vpn_keys SET server_id=1,panel_email='qa',sub_id='abc123' WHERE id=1")
+                db.execute("UPDATE payments SET fulfillment_status='completed' WHERE vpn_key_id=1")
             path = "subscriptions/1/access"
             plain = browser.call(path)["url"]
             assert plain == "https://plain.example/sub/abc123"
@@ -139,6 +147,15 @@ def exercise(base, database):
                        VALUES('Local','127.0.0.1',19245,'/qa/','','','http',?,'3.12.0','[1]')""", (auth,))
             db.execute("INSERT INTO server_groups VALUES(1,1)")
             db.execute("UPDATE tariffs SET traffic_limit_gb=1 WHERE id=2")
+    if "QA_XUI_TOKEN_FILE" not in os.environ:
+        a.call("trials/1/activate", {}, idem="offline", expected=503)
+        assert not a.call("subscriptions")["items"]
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT 1 FROM trial_activations").fetchone()
+            for sid in (11, 12):
+                db.execute("""INSERT INTO servers(id,name,host,port,web_base_path,login,password,protocol)
+                           VALUES(?,?,'127.0.0.1',?,'/qa/','','','http')""", (sid, str(sid), sid))
+                db.execute("INSERT INTO server_groups VALUES(?,1)", (sid,))
     assert a.call("trial-offers")["offers"][0]["eligible"]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         results = list(pool.map(lambda _: a.call("trials/1/activate", {}, idem="user-1-activation"), range(8)))
@@ -218,6 +235,7 @@ def exercise(base, database):
         assert not b.call(route)["actions"]["key.delete"]["allowed"]
         b.call(route + "/delete", {}, expected=409, idem="draft-delete")
         with sqlite3.connect(database) as db:
+            db.execute("UPDATE payments SET fulfillment_status='completed' WHERE vpn_key_id=?", (kid,))
             db.execute("INSERT INTO rust_detached_keys VALUES(?, 'old_client', 'old_sub')", (kid,))
         item = b.call(route)
         assert item["detached"] and item["actions"]["key.delete"]["allowed"]

@@ -23,12 +23,21 @@ class Panel(BaseHTTPRequestHandler):
         path = self.path.rsplit("/",1)[-1]
         if path=="list":
             obj=[dict(id=i,enable=True,protocol="vless") for i in [1,2]]
+        elif "/list/paged?" in self.path:
+            obj=dict(total=len(clients),items=[dict(x["client"],inboundIds=x["inboundIds"]) for x in clients.values()])
         elif "/traffic/" in self.path: obj={"up":12,"down":50}
-        elif "/get/" in self.path: obj=clients.get(path)
+        elif "/get/" in self.path:
+            if path==getattr(self.server,"unreadable",None):
+                self.server.unreadable=None
+                self.send_error(503)
+                return
+            obj=clients.get(path)
         elif path=="add":
             obj=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert obj["inboundIds"]==[1]
             clients[obj["client"]["email"]]=obj
+            if getattr(self.server,"lose_confirmation",False):
+                self.server.unreadable=obj["client"]["email"]
         elif "/del/" in self.path: obj=clients.pop(path)
         elif path=="all": obj={"subEnable":True,"subURI":"https://vpn.test/plain/"}
         else: obj={}
@@ -278,6 +287,101 @@ def english_bot(root,edition):
     print(edition,"English user menus, settings and subscription checks passed")
 
 
+def web_trials(root):
+    file=make(root,"commercial")
+    with sqlite3.connect(file) as db:
+        db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")
+        db.execute("UPDATE tariffs SET duration_days=1,traffic_limit_gb=1 WHERE id=2")
+        db.execute("UPDATE servers SET port=1")
+    route="trials/1/activate"
+    with process(root) as browser:
+        legacy=login(browser,"legacy_web")
+        draft=browser.call(route,{},idem="legacy")
+        assert not draft["ok"] and draft["state"]=="retryable_failure"
+        kid=draft["key_id"]
+        item=browser.call(f"subscriptions/{kid}")
+        assert item["access_status"]=="pending" and item["expires_at"] is None
+        assert not item["actions"]["key.renew.start"]["allowed"]
+        with sqlite3.connect(file) as db:
+            assert db.execute("SELECT used_trial FROM users WHERE id=?",(legacy,)).fetchone()==(0,)
+            assert db.execute("SELECT fulfillment_status,fulfilled_at FROM payments").fetchone()==("pending",None)
+            # Old release, server full before the first configure operation was saved.
+            db.execute("DELETE FROM server_capacity_reservations")
+            db.execute("DELETE FROM account_operations WHERE kind='key.configure'")
+            db.execute("UPDATE vpn_keys SET created_at=datetime('now','-27 hours'),expires_at=datetime('now','-3 hours')")
+            db.execute("UPDATE trial_activations SET activated_at=datetime('now','-27 hours')")
+            db.execute("UPDATE payments SET fulfillment_status='completed',fulfilled_at=datetime('now','-27 hours')")
+            db.execute("UPDATE users SET used_trial=1 WHERE id=?",(legacy,))
+            db.execute("UPDATE servers SET port=?",(panel.server_port,))
+        # POST succeeds, then the panel times out before WTPN can verify the client.
+        lost=Browser(browser.base)
+        uid=login(lost,"lost_web")
+        panel.lose_confirmation=True
+        pending=lost.call(route,{},idem="retry")
+        panel.lose_confirmation=False
+        assert not pending["ok"] and pending["state"]=="retryable_failure"
+        with sqlite3.connect(file) as db:
+            req=json.loads(db.execute("SELECT request_json FROM account_operations WHERE kind='key.configure' AND user_id=?",(uid,)).fetchone()[0])
+        record=clients[req["email"]]
+        retry=lost.call(route,{},idem="retry")
+        assert retry["state"]=="ready" and retry["key_id"]==pending["key_id"]
+        assert clients[req["email"]] is record
+        assert lost.call("subscriptions/%s/access"%retry["key_id"])["url"].endswith(req["sub"])
+        assert not lost.call(route,{},idem="another")["ok"]
+        with sqlite3.connect(file) as db:
+            db.execute("UPDATE servers SET max_users=1")
+        hourly=Browser(browser.base)
+        hour_user=login(hourly,"hour_web")
+        hourly.call(route,{},idem="hour",expected=503)
+        assert not hourly.call("subscriptions")["items"] and hourly.call("trial-offers")["offers"][0]["eligible"]
+        with sqlite3.connect(file) as db:
+            db.execute("UPDATE servers SET max_users=0")
+            db.execute("UPDATE tariffs SET duration_unit='hour',duration_value=1 WHERE id=2")
+        h=hourly.call(route,{},idem="hour")["key_id"]
+        assert hourly.call(f"subscriptions/{h}")["state"]=="awaiting_first_use"
+    with ThreadingHTTPServer(("127.0.0.1",0),Telegram) as fixture:
+        threading.Thread(target=fixture.serve_forever,daemon=True).start()
+        path=root/"rust-config.json"
+        cfg=json.loads(path.read_text())
+        cfg["telegram_api"]=["http://127.0.0.1:"+str(fixture.server_port)]
+        cfg["bot_token"]="123456:test"
+        path.write_text(json.dumps(cfg))
+        with process(root,True), sqlite3.connect(file) as db:
+            wait(lambda: db.execute("SELECT server_id FROM vpn_keys WHERE id=?",(kid,)).fetchone()==(1,))
+            email,sub,left=db.execute("SELECT panel_email,sub_id,unixepoch(expires_at)-unixepoch() FROM vpn_keys WHERE id=?",(kid,)).fetchone()
+            assert 86340<left<=86400 and clients[email]["client"]["subId"]==sub
+            assert db.execute("SELECT count(*) FROM trial_activations WHERE user_id=?",(legacy,)).fetchone()==(1,)
+            assert db.execute("SELECT used_trial FROM users WHERE id=?",(uid,)).fetchone()==(1,)
+            assert not db.execute("SELECT 1 FROM payments WHERE fulfillment_status<>'completed' OR fulfilled_at IS NULL").fetchone()
+            assert not db.execute("SELECT 1 FROM server_capacity_reservations").fetchone()
+            db.execute("UPDATE vpn_keys SET panel_term_checked_at=unixepoch()-720 WHERE id=?",(h,))
+            db.commit()
+            text,buttons=screen(4001,1,f"admin_k:card:{hour_user}:{h}")
+            assert f"admin_k:show:{hour_user}:{h}" in buttons, text
+            assert any("url" in b for b in screen(4002,1,f"admin_k:show:{hour_user}:{h}")[1].values())
+            old=clients.pop(email)["client"]
+            browser.call(f"subscriptions/{kid}/access",expected=503)
+            db.execute("UPDATE vpn_keys SET traffic_used=8192 WHERE id=?",(kid,))
+            db.commit()
+            repair=f"admin_k:repair:{legacy}:{kid}"
+            assert repair in screen(4003,1,f"admin_k:card:{legacy}:{kid}")[1]
+            clients["renamed"]=dict(client=dict(old,email="renamed"),inboundIds=[1])
+            assert "другая привязка" in screen(4010,1,repair)[0] and email not in clients
+            clients.pop("renamed")
+            assert "восстановлен" in screen(4011,1,repair)[0]
+            current=clients[email]["client"]
+            assert current["subId"]==sub and current["expiryTime"]==old["expiryTime"]
+            assert current["totalGB"]==old["totalGB"]-8192
+            assert "уже есть" in screen(4012,1,repair)[0] and clients[email]["client"] is current
+            clients.pop(email)
+            db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 hour') WHERE id=?",(kid,))
+            db.commit()
+            assert repair not in screen(4013,1,f"admin_k:card:{legacy}:{kid}")[1]
+            assert "недоступно" in screen(4014,1,repair)[0] and email not in clients
+        fixture.shutdown()
+    print("Web trials: outage, replay, capacity, legacy recovery, admin repair, first use and expiry passed")
+
+
 if __name__=="__main__":
     binary=str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),Panel) as panel:
@@ -286,3 +390,4 @@ if __name__=="__main__":
         telegram(Path(work)/"free",authenticated)
         for edition in ("commercial","free"):
             english_bot(Path(work)/("english_"+edition),edition)
+        web_trials(Path(work)/"web_trials")
